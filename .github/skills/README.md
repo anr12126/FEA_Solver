@@ -20,3 +20,6 @@ tools can discover skills placed in this directory.
 - [interview-me](./interview-me/SKILL.md) — sourced from
   [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/tree/main/skills/interview-me)
   and licensed under MIT; see its [license](./interview-me/LICENSE).
+- [code-review-and-quality](./code-review-and-quality/SKILL.md) — sourced from
+  [addyosmani/agent-skills](https://github.com/addyosmani/agent-skills/tree/main/skills/code-review-and-quality)
+  and licensed under MIT; see its [license](./code-review-and-quality/LICENSE).
