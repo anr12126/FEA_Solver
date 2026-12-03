@@ -1,0 +1,13 @@
+To Do:
+
+Integrate gmesh or other tool to generate mesh from a selected stl file
+
+Material selection (only linear elastic, maybe have some built in with relevant properties, steel, aluminum, etc)
+
+Apply boundary conditions (force, displacement) (initially from a file, room later to apply with gui?)
+
+FEA solver run on bcs + mesh
+
+Verify results with 5 ingeredients (kinematics, compatability, constitutive, equilibrium...)
+
+Plot results (stress color plot, deformation color plot)
