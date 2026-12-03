@@ -1,4 +1,165 @@
-# FEA_Solver
-Finite Element Solver
+# FEA Solver
 
-test commit
+FEA Solver is a Python project for performing finite element analysis on STL-based
+objects. The implementation is being developed across three engineer-owned areas:
+
+- mesh generation and result plots
+- material and boundary-condition inputs
+- solver implementation and verification
+
+This README documents the work completed by **Engineer 2**.
+
+## Engineer 2 implementation
+
+Engineer 2 owns material selection and file-based boundary conditions. The code is
+separated into two modules so that future solver and GUI code can use each part
+independently:
+
+- `fea/materials.py` — linear-elastic material definitions
+- `fea/boundary_conditions.py` — force and displacement data and JSON loading
+- `fea/__init__.py` — convenient public exports
+
+### Material selection
+
+`LinearElasticMaterial` is an immutable dataclass with these fields:
+
+| Field | Meaning | Units |
+| --- | --- | --- |
+| `name` | Material name | Text |
+| `youngs_modulus` | Stiffness of the material | Pascals (Pa) |
+| `poisson_ratio` | Ratio of transverse to axial strain | Dimensionless |
+| `density` | Mass per unit volume | kg/m³ |
+
+Two built-in materials are currently available:
+
+- Steel: `200e9` Pa Young's modulus, `0.3` Poisson's ratio, `7850 kg/m³` density
+- Aluminum: `69e9` Pa Young's modulus, `0.33` Poisson's ratio, `2700 kg/m³` density
+
+Material lookup is case-insensitive and ignores surrounding whitespace:
+
+```python
+from fea import get_material, list_materials
+
+print(list_materials())
+# ("aluminum", "steel")
+
+steel = get_material(" Steel ")
+print(steel.youngs_modulus)  # 200e9
+```
+
+Creating a material with an empty name, a non-positive Young's modulus or density,
+or a Poisson's ratio outside `(-1, 0.5)` raises `ValueError`. Unknown material names
+also raise `ValueError` and include the available material names in the message.
+
+### Boundary conditions
+
+Boundary-condition objects are immutable dataclasses:
+
+- `PointLoad` applies force components to one or more mesh node IDs.
+- `DisplacementConstraint` fixes selected displacement components on one or more
+  mesh node IDs.
+- `BoundaryConditions` groups all loads and constraints together.
+
+Node IDs must be non-negative integers. Force components must be finite numbers.
+Displacement components may be `None`, meaning that axis is not constrained.
+However, a displacement entry must constrain at least one axis.
+
+The public API is:
+
+```python
+from fea import load_boundary_conditions
+
+boundary_conditions = load_boundary_conditions("boundary_conditions.json")
+
+for load in boundary_conditions.forces:
+    print(load.node_ids, load.components)
+
+for constraint in boundary_conditions.displacements:
+    print(constraint.node_ids, constraint.components)
+```
+
+The first element of a component tuple is the `x` axis, the second is `y`, and the
+third is `z`.
+
+### Boundary-condition JSON format
+
+The loader accepts a top-level JSON object. Both arrays are optional and default to
+an empty list.
+
+```json
+{
+  "forces": [
+    {
+      "node_ids": [10, 11],
+      "components": {
+        "x": 0,
+        "y": -100.0,
+        "z": 0
+      }
+    }
+  ],
+  "displacements": [
+    {
+      "node_ids": [0],
+      "components": {
+        "x": 0.0,
+        "y": null,
+        "z": null
+      }
+    }
+  ]
+}
+```
+
+Expected units are:
+
+- force components in newtons (`N`)
+- displacement components in meters (`m`)
+- node IDs as integers from the mesh representation
+
+The loader validates the file structure and values. It rejects malformed JSON,
+non-object top-level data, non-list sections, missing force axes, unknown axes,
+invalid node IDs, booleans used as numbers, infinite values, and displacement
+constraints that constrain no axis.
+
+Keeping boundary-condition parsing separate from the solver allows a later GUI or
+another file format to create the same dataclass objects before they reach solver
+code.
+
+## Coordinate contract
+
+Engineer 2 uses this coordinate convention:
+
+- node IDs are a list of mesh node IDs
+- force vectors are `(x, y, z)` in newtons
+- displacement values are `(x, y, z)` in meters
+- `None` means “do not constrain this displacement axis”
+
+The mesh, material, boundary-condition, and solver teams should agree on node
+numbering before integrating their implementations.
+
+## Running the tests
+
+The project uses Python's standard-library `unittest` runner, so no third-party
+test dependency is required:
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+Engineer 2's tests verify:
+
+- steel and aluminum properties
+- case-insensitive material lookup
+- unknown-material error messages
+- loading force and displacement records
+- empty boundary-condition files
+- missing force components
+- malformed JSON
+
+## Repository status
+
+Engineer 2's implementation is in `main` and is primarily contained in `fea/`,
+`tests/`, `todos.txt`, and `conversation_summaries.md`. Mesh generation, plotting,
+solver implementation, and the final set of five verification checks remain separate
+workstreams assigned to the other engineers.
