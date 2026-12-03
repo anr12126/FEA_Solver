@@ -7,8 +7,8 @@ Engineer 1 — branch: feature/mesh-visualization
 - [ ] Plot stress and deformation results as color plots, using the solver's agreed result format.
 
 Engineer 2 — branch: feature/materials-boundary-conditions
-- [ ] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
-- [ ] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
+- [x] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
+- [x] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
 
 Engineer 3 — branch: feature/fea-solver-verification
 - [ ] Implement the FEA solver using the mesh, material, and boundary-condition inputs.
