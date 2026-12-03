@@ -3,7 +3,7 @@ FEA Solver To Do
 Engineering work
 
 Engineer 1 — branch: feature/mesh-visualization
-- [ ] Integrate Gmsh or another suitable tool to generate a mesh from a selected STL file.
+- [x] Integrate Gmsh or another suitable tool to generate a mesh from a selected STL file.
 - [ ] Plot stress and deformation results as color plots, using the solver's agreed result format.
 
 Engineer 2 — branch: feature/materials-boundary-conditions

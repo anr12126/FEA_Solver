@@ -157,6 +157,33 @@ Engineer 2's tests verify:
 - missing force components
 - malformed JSON
 
+## Engineer 1 mesh generation
+
+Engineer 1 owns STL meshing and mesh-file output. The implementation keeps Gmsh
+logic in `fea/meshing.py`, while `mesh_cli.py` provides the command-line interface.
+A GUI can call `generate_mesh()`, `write_mesh_file()`, and `load_mesh_file()` later.
+
+Install the mesh dependency:
+
+```bash
+python -m pip install -r requirements.txt
+```
+
+Generate a mesh by typing the STL filename at the prompt:
+
+```bash
+python mesh_cli.py
+```
+
+Or pass an STL filename directly:
+
+```bash
+python mesh_cli.py Simple_Beam.STL --mesh-size 50
+```
+
+By default, the output is `<STL stem>_mesh.json`. Use `-o` or `--output` to select
+another output path. The complete JSON contract is documented in `MESH_FORMAT.md`.
+
 ## Repository status
 
 Engineer 2's implementation is in `main` and is primarily contained in `fea/`,
