@@ -1,13 +1,22 @@
-To Do:
+FEA Solver To Do
 
-Integrate gmesh or other tool to generate mesh from a selected stl file
+Engineering work
 
-Material selection (only linear elastic, maybe have some built in with relevant properties, steel, aluminum, etc)
+Engineer 1 — branch: feature/mesh-visualization
+- [ ] Integrate Gmsh or another suitable tool to generate a mesh from a selected STL file.
+- [ ] Plot stress and deformation results as color plots, using the solver's agreed result format.
 
-Apply boundary conditions (force, displacement) (initially from a file, room later to apply with gui?)
+Engineer 2 — branch: feature/materials-boundary-conditions
+- [ ] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
+- [ ] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
 
-FEA solver run on bcs + mesh
+Engineer 3 — branch: feature/fea-solver-verification
+- [ ] Implement the FEA solver using the mesh, material, and boundary-condition inputs.
+- [ ] Verify results against the five agreed FEA checks. Current notes name kinematics, compatibility, constitutive behavior, and equilibrium; agree on the fifth check before implementation.
 
-Verify results with 5 ingeredients (kinematics, compatability, constitutive, equilibrium...)
+Shared coordination
+- [ ] Agree on the data/file formats and interfaces between meshing, materials, boundary conditions, solver results, and plots before parallel implementation.
 
-Plot results (stress color plot, deformation color plot)
+Completed planning
+- [x] Divide the engineering work across three engineer-owned branches and write the corresponding AI prompts in ai_engineer_prompts.md.
+- [x] Start the shared conversation log in conversation_summaries.md with this conversation and the related prior local session. Each engineer must append summaries of their own AI conversations; other team members' sessions are not accessible here.
