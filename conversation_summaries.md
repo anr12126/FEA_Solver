@@ -41,7 +41,7 @@ Complete Engineer 2's assigned work: add linear-elastic material selection with 
 - Added dataclasses for point loads and displacement constraints plus validated JSON loading for a `node_ids` and `components` contract.
 - Added focused standard-library unit tests for built-in materials, unknown materials, force/displacement loading, empty conditions, missing components, and invalid JSON.
 - Validation: `python3 -m unittest discover -s tests -v` passes all 8 tests.
-- Project task tracking marks both Engineer 2 implementation tasks complete. A pull request is pending or in progress on the assigned branch.
+- Project task tracking marks both Engineer 2 implementation tasks complete. The feature branch was merged into `main` on 2026-12-03.
 
 ## Append future entries below
 
