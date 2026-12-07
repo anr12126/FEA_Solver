@@ -62,6 +62,21 @@ Implement the first Engineer 1 task on a branch named `meshing`: use Gmsh to mes
 
 ## Append future entries below
 
+### 2026-12-07 — Engineer 3 solver and verification specification
+
+**User request**
+
+Confirm the Engineer 3 intent and draft a specification for the solver and verification work.
+
+**AI response / outcome**
+
+- Interviewed the user and confirmed a Python-only, NumPy-array contract focused first on shared interfaces and the fifth verification check.
+- Saved the confirmed intent to `docs/intent/engineer-3-solver.md`.
+- Drafted `docs/specs/engineer-3-solver.md` for cross-engineer review.
+- The specification defines tetrahedral mesh, material, boundary, stiffness assembly, solve, result, validation, and testing contracts.
+- It preserves the fifth FEA verification check as an unresolved team decision rather than guessing.
+- No implementation or downstream code was started.
+
 Use this format:
 
 ### YYYY-MM-DD — Short topic

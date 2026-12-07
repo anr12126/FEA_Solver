@@ -184,6 +184,12 @@ python mesh_cli.py Simple_Beam.STL --mesh-size 50
 By default, the output is `<STL stem>_mesh.json`. Use `-o` or `--output` to select
 another output path. The complete JSON contract is documented in `MESH_FORMAT.md`.
 
+## Engineer 3 solver specification
+
+The NumPy-based solver and verification contract is documented in
+[`docs/specs/engineer-3-solver.md`](docs/specs/engineer-3-solver.md).
+The fifth verification check remains an explicit team decision.
+
 ## Repository status
 
 Engineer 2's implementation is in `main` and is primarily contained in `fea/`,
