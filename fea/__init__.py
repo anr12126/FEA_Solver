@@ -14,6 +14,15 @@ from .meshing import (
     load_mesh_file,
     write_mesh_file,
 )
+from .solver import (
+    SingularStiffnessError,
+    SolverResult,
+    assemble_stiffness,
+    constitutive_matrix,
+    nodal_von_mises,
+    solve_linear_elastic,
+    solve_mesh,
+)
 
 __all__ = [
     "BoundaryConditions",
@@ -22,10 +31,17 @@ __all__ = [
     "Mesh",
     "MeshGenerationError",
     "PointLoad",
+    "SingularStiffnessError",
+    "SolverResult",
+    "assemble_stiffness",
+    "constitutive_matrix",
     "generate_mesh",
     "get_material",
     "list_materials",
     "load_boundary_conditions",
     "load_mesh_file",
+    "nodal_von_mises",
+    "solve_linear_elastic",
+    "solve_mesh",
     "write_mesh_file",
 ]

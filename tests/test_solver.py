@@ -1,0 +1,168 @@
+import unittest
+
+import numpy as np
+
+from fea.boundary_conditions import (
+    BoundaryConditions,
+    DisplacementConstraint,
+    PointLoad,
+)
+from fea.materials import get_material
+from fea.meshing import Mesh
+from fea.solver import (
+    SingularStiffnessError,
+    assemble_stiffness,
+    constitutive_matrix,
+    nodal_von_mises,
+    solve_linear_elastic,
+    solve_mesh,
+)
+
+
+class SolverTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.nodes = np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        self.tetrahedra = np.array([[0, 1, 2, 3]], dtype=np.int64)
+
+    def test_constitutive_matrix_is_symmetric_and_shear_uses_mu(self) -> None:
+        matrix = constitutive_matrix(1000.0, 0.25)
+        mu = 1000.0 / (2.0 * 1.25)
+        self.assertTrue(np.allclose(matrix, matrix.T))
+        self.assertAlmostEqual(mu, matrix[3, 3])
+
+    def test_stiffness_is_symmetric_and_positive_semidefinite(self) -> None:
+        stiffness = assemble_stiffness(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+        )
+        self.assertTrue(np.allclose(stiffness, stiffness.T))
+        eigenvalues = np.linalg.eigvalsh(stiffness)
+        self.assertGreaterEqual(eigenvalues[-1], 0.0)
+
+    def test_rigid_translation_produces_zero_strain_and_stress(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8], dtype=np.int64)
+        prescribed = np.full(9, 0.01, dtype=np.float64)
+        result = solve_linear_elastic(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+            np.zeros(12, dtype=np.float64),
+            fixed,
+            prescribed,
+        )
+        self.assertTrue(np.allclose(result.element_strains, 0.0, atol=1e-12))
+        self.assertTrue(np.allclose(result.element_stresses, 0.0, atol=1e-12))
+
+    def test_solve_applies_load_and_balances_reactions(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8], dtype=np.int64)
+        forces = np.zeros(12, dtype=np.float64)
+        forces[9] = 10.0
+        result = solve_linear_elastic(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+            forces,
+            fixed,
+            np.zeros(9, dtype=np.float64),
+        )
+        equilibrium = result.reaction_forces.sum(axis=0)
+        self.assertTrue(np.allclose(equilibrium, [-10.0, 0.0, 0.0], atol=1e-8))
+        self.assertTrue(np.all(np.isfinite(result.displacements)))
+        self.assertEqual((1, 6), result.element_stresses.shape)
+
+    def test_prescribed_displacement_is_applied_exactly(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9], dtype=np.int64)
+        prescribed = np.zeros(10, dtype=np.float64)
+        prescribed[9] = 0.002
+        result = solve_linear_elastic(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+            np.zeros(12, dtype=np.float64),
+            fixed,
+            prescribed,
+        )
+        self.assertAlmostEqual(result.displacements[3, 0], 0.002)
+
+    def test_constant_displacement_gradient_is_compatible(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 11], dtype=np.int64)
+        prescribed = np.array(
+            [0.0, 0.0, 0.0,
+             0.002, 0.001, 0.0,
+             0.001, -0.001, 0.0,
+             0.0],
+            dtype=np.float64,
+        )
+        result = solve_linear_elastic(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+            np.zeros(12, dtype=np.float64),
+            fixed,
+            prescribed,
+        )
+        expected_strain = np.array([[0.002, -0.001, 0.0, 0.002, 0.0, 0.0]])
+        self.assertTrue(np.allclose(result.element_strains, expected_strain, atol=1e-8))
+
+    def test_singular_free_dof_system_is_rejected(self) -> None:
+        with self.assertRaises(SingularStiffnessError):
+            solve_linear_elastic(
+                self.nodes,
+                self.tetrahedra,
+                1000.0,
+                0.25,
+                np.zeros(12, dtype=np.float64),
+                np.empty((0,), dtype=np.int64),
+                np.empty((0,), dtype=np.float64),
+            )
+
+    def test_invalid_mesh_element_is_rejected(self) -> None:
+        degenerate = np.array(
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [3.0, 0.0, 0.0]],
+            dtype=np.float64,
+        )
+        with self.assertRaisesRegex(ValueError, "nonzero"):
+            assemble_stiffness(
+                degenerate,
+                np.array([[0, 1, 2, 3]], dtype=np.int64),
+                1000.0,
+                0.25,
+            )
+
+    def test_von_mises_uniaxial_stress(self) -> None:
+        stress = np.array([[100.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
+        self.assertTrue(np.allclose(nodal_von_mises(stress), [100.0]))
+
+    def test_solve_mesh_adapter(self) -> None:
+        mesh = Mesh(
+            nodes=tuple(map(tuple, self.nodes.tolist())),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        boundary = BoundaryConditions(
+            forces=(PointLoad(node_ids=(3,), components=(10.0, 0.0, 0.0)),),
+            displacements=(DisplacementConstraint(
+                node_ids=(0, 1, 2),
+                components=(0.0, 0.0, 0.0),
+            ),),
+        )
+        result = solve_mesh(mesh, get_material("steel"), boundary)
+        self.assertEqual((4, 3), result.displacements.shape)
+        self.assertEqual((4, 6), result.nodal_stresses.shape)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,8 +11,13 @@ Engineer 2 — branch: feature/materials-boundary-conditions
 - [x] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
 
 Engineer 3 — branch: feature/fea-solver-verification
-- [ ] Implement the FEA solver using the mesh, material, and boundary-condition inputs.
-- [ ] Verify results against the five agreed FEA checks. Current notes name kinematics, compatibility, constitutive behavior, and equilibrium; agree on the fifth check before implementation.
+- [x] Define NumPy array and dataclass adapter validation; add shape, finite-value, topology, fixed-DOF, and node-ID tests. (PR 1)
+- [x] Implement linear tetrahedral B/D matrices, element stiffness, and global stiffness assembly. (PR 2)
+- [x] Implement free/fixed DOF partitioning, prescribed displacements, linear solution, singular-system handling, and reaction forces. (PR 3)
+- [x] Implement SolverResult arrays, element/nodal stresses, volume-weighted nodal averaging, and nodal Von Mises stress. (PR 4)
+- [x] Add tests for kinematics, compatibility, constitutive behavior, and equilibrium. (PR 5)
+- [x] Add the solve_mesh convenience adapter and public exports. (PR 6)
+- [ ] [Blocked: team decision] Agree on and implement the fifth FEA verification check, with deterministic expected results and a pass tolerance.
 
 Shared coordination
 - [ ] Agree on the data/file formats and interfaces between meshing, materials, boundary conditions, solver results, and plots before parallel implementation.
