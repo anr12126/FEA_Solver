@@ -190,6 +190,13 @@ The NumPy-based solver and verification contract is documented in
 [`docs/specs/engineer-3-solver.md`](docs/specs/engineer-3-solver.md).
 The fifth verification check remains an explicit team decision.
 
+## Engineer 3 solver implementation
+
+The `fea.solver` module provides linear tetrahedral stiffness assembly,
+prescribed-displacement solving, element/nodal stresses, reaction forces,
+nodal Von Mises stress, and `solve_mesh()` for the existing mesh, material, and
+boundary-condition objects.
+
 ## Repository status
 
 Engineer 2's implementation is in `main` and is primarily contained in `fea/`,

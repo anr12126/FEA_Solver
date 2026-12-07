@@ -1,0 +1,327 @@
+"""Linear-elastic finite element solver for tetrahedral meshes."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from .boundary_conditions import BoundaryConditions
+    from .materials import LinearElasticMaterial
+    from .meshing import Mesh
+
+
+class SingularStiffnessError(np.linalg.LinAlgError):
+    """Raised when the free degrees of freedom do not have a unique solution."""
+
+
+@dataclass(frozen=True)
+class SolverResult:
+    displacements: np.ndarray
+    element_stresses: np.ndarray
+    element_strains: np.ndarray
+    nodal_stresses: np.ndarray
+    reaction_forces: np.ndarray
+
+
+def _validate_mesh(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    if not isinstance(nodes, np.ndarray) or not isinstance(tetrahedra, np.ndarray):
+        raise ValueError("nodes and tetrahedra must be NumPy arrays")
+    if nodes.ndim != 2 or nodes.shape[1:] != (3,) or nodes.shape[0] < 1:
+        raise ValueError("nodes must have shape (n_nodes, 3)")
+    if tetrahedra.ndim != 2 or tetrahedra.shape[1:] != (4,) or tetrahedra.shape[0] < 1:
+        raise ValueError("tetrahedra must have shape (n_elements, 4)")
+    if not np.issubdtype(nodes.dtype, np.floating) and not np.issubdtype(nodes.dtype, np.integer):
+        raise ValueError("nodes must contain numeric values")
+    if not np.issubdtype(tetrahedra.dtype, np.integer) or np.issubdtype(tetrahedra.dtype, np.bool_):
+        raise ValueError("tetrahedra must contain integer node IDs")
+
+    node_array = np.asarray(nodes, dtype=np.float64)
+    element_array = np.asarray(tetrahedra, dtype=np.int64)
+    if not np.all(np.isfinite(node_array)):
+        raise ValueError("node coordinates must be finite")
+    if np.any(element_array < 0) or np.any(element_array >= node_array.shape[0]):
+        raise ValueError("tetrahedra contain an out-of-range node ID")
+    if np.any([np.unique(element).size != 4 for element in element_array]):
+        raise ValueError("a tetrahedron must contain four distinct node IDs")
+
+    for element in element_array:
+        matrix = np.ones((4, 4), dtype=np.float64)
+        matrix[:, 1:] = node_array[element]
+        if abs(np.linalg.det(matrix)) <= np.finfo(np.float64).eps:
+            raise ValueError("tetrahedron volume must be nonzero")
+    return node_array, element_array
+
+
+def _validate_material(
+    youngs_modulus: float,
+    poisson_ratio: float,
+) -> tuple[float, float]:
+    if isinstance(youngs_modulus, (bool, np.bool_)) or isinstance(poisson_ratio, (bool, np.bool_)):
+        raise ValueError("material properties must be numeric")
+    try:
+        youngs_modulus = float(youngs_modulus)
+        poisson_ratio = float(poisson_ratio)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("material properties must be numeric") from exc
+    if not np.isfinite(youngs_modulus) or youngs_modulus <= 0:
+        raise ValueError("Young's modulus must be finite and positive")
+    if not np.isfinite(poisson_ratio) or not -1.0 < poisson_ratio < 0.5:
+        raise ValueError("Poisson's ratio must be greater than -1 and less than 0.5")
+    return youngs_modulus, poisson_ratio
+
+
+def constitutive_matrix(youngs_modulus: float, poisson_ratio: float) -> np.ndarray:
+    """Return the 3D isotropic elasticity matrix in engineering strain Voigt form."""
+
+    youngs_modulus, poisson_ratio = _validate_material(youngs_modulus, poisson_ratio)
+    mu = youngs_modulus / (2.0 * (1.0 + poisson_ratio))
+    lam = youngs_modulus * poisson_ratio / (
+        (1.0 + poisson_ratio) * (1.0 - 2.0 * poisson_ratio)
+    )
+    return np.array(
+        [
+            [lam + 2.0 * mu, lam, lam, 0.0, 0.0, 0.0],
+            [lam, lam + 2.0 * mu, lam, 0.0, 0.0, 0.0],
+            [lam, lam, lam + 2.0 * mu, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, mu, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, mu, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, mu],
+        ],
+        dtype=np.float64,
+    )
+
+
+def _element_geometry(
+    coordinates: np.ndarray,
+) -> tuple[np.ndarray, float]:
+    matrix = np.ones((4, 4), dtype=np.float64)
+    matrix[:, 1:] = coordinates
+    inverse = np.linalg.inv(matrix)
+    gradients = inverse[1:, :]
+    volume = abs(np.linalg.det(matrix)) / 6.0
+
+    b_matrix = np.zeros((6, 12), dtype=np.float64)
+    for node in range(4):
+        dx, dy, dz = gradients[:, node]
+        column = 3 * node
+        b_matrix[0, column] = dx
+        b_matrix[1, column + 1] = dy
+        b_matrix[2, column + 2] = dz
+        b_matrix[3, column] = dy
+        b_matrix[3, column + 1] = dx
+        b_matrix[4, column + 1] = dz
+        b_matrix[4, column + 2] = dy
+        b_matrix[5, column] = dz
+        b_matrix[5, column + 2] = dx
+    return b_matrix, volume
+
+
+def assemble_stiffness(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+    youngs_modulus: float,
+    poisson_ratio: float,
+) -> np.ndarray:
+    """Assemble a dense global stiffness matrix for a tetrahedral mesh."""
+
+    node_array, element_array = _validate_mesh(nodes, tetrahedra)
+    youngs_modulus, poisson_ratio = _validate_material(youngs_modulus, poisson_ratio)
+    elasticity = constitutive_matrix(youngs_modulus, poisson_ratio)
+    stiffness = np.zeros((3 * node_array.shape[0], 3 * node_array.shape[0]), dtype=np.float64)
+
+    for element in element_array:
+        b_matrix, volume = _element_geometry(node_array[element])
+        element_stiffness = b_matrix.T @ elasticity @ b_matrix * volume
+        dofs = np.array(
+            [[3 * node, 3 * node + 1, 3 * node + 2] for node in element],
+            dtype=np.int64,
+        ).ravel()
+        stiffness[np.ix_(dofs, dofs)] += element_stiffness
+    return stiffness
+
+
+def _validate_boundaries(
+    n_nodes: int,
+    force_vector: np.ndarray,
+    fixed_dofs: np.ndarray,
+    prescribed_displacements: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    if not isinstance(force_vector, np.ndarray):
+        raise ValueError("force_vector must be a NumPy array")
+    if not isinstance(fixed_dofs, np.ndarray) or not isinstance(prescribed_displacements, np.ndarray):
+        raise ValueError("fixed_dofs and prescribed_displacements must be NumPy arrays")
+    if force_vector.shape != (3 * n_nodes,) or not np.issubdtype(force_vector.dtype, np.number):
+        raise ValueError("force_vector must have shape (3 * n_nodes,) and numeric dtype")
+    if fixed_dofs.ndim != 1 or not np.issubdtype(fixed_dofs.dtype, np.integer):
+        raise ValueError("fixed_dofs must be a one-dimensional integer array")
+    if fixed_dofs.dtype == np.bool_:
+        raise ValueError("fixed_dofs must contain integer DOF IDs")
+    if prescribed_displacements.shape != (fixed_dofs.shape[0],):
+        raise ValueError("prescribed_displacements must have one value per fixed DOF")
+    if not np.issubdtype(prescribed_displacements.dtype, np.number):
+        raise ValueError("prescribed_displacements must contain numeric values")
+
+    forces = np.asarray(force_vector, dtype=np.float64)
+    fixed = np.asarray(fixed_dofs, dtype=np.int64)
+    prescribed = np.asarray(prescribed_displacements, dtype=np.float64)
+    if not np.all(np.isfinite(forces)):
+        raise ValueError("force vector must contain finite values")
+    if np.any(fixed < 0) or np.any(fixed >= forces.shape[0]):
+        raise ValueError("fixed DOF is outside the mesh")
+    if np.unique(fixed).size != fixed.size:
+        raise ValueError("fixed DOFs must be unique")
+    if not np.all(np.isfinite(prescribed)):
+        raise ValueError("prescribed displacements must be finite")
+    return forces, fixed, prescribed
+
+
+def solve_linear_elastic(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+    youngs_modulus: float,
+    poisson_ratio: float,
+    force_vector: np.ndarray,
+    fixed_dofs: np.ndarray,
+    prescribed_displacements: np.ndarray,
+) -> SolverResult:
+    """Solve a linear static analysis and calculate element/nodal stresses."""
+
+    node_array, element_array = _validate_mesh(nodes, tetrahedra)
+    youngs_modulus, poisson_ratio = _validate_material(youngs_modulus, poisson_ratio)
+    forces, fixed, prescribed = _validate_boundaries(
+        node_array.shape[0],
+        force_vector,
+        fixed_dofs,
+        prescribed_displacements,
+    )
+
+    stiffness = assemble_stiffness(
+        node_array,
+        element_array,
+        youngs_modulus,
+        poisson_ratio,
+    )
+    n_dofs = stiffness.shape[0]
+    fixed_mask = np.zeros(n_dofs, dtype=bool)
+    fixed_mask[fixed] = True
+    free = np.flatnonzero(~fixed_mask)
+    if free.size == 0:
+        raise ValueError("at least one degree of freedom must remain free")
+
+    displacements = np.zeros(n_dofs, dtype=np.float64)
+    displacements[fixed] = prescribed
+    try:
+        free_solution = np.linalg.solve(
+            stiffness[np.ix_(free, free)],
+            forces[free] - stiffness[np.ix_(free, fixed)] @ displacements[fixed],
+        )
+    except np.linalg.LinAlgError as exc:
+        raise SingularStiffnessError(
+            "the free-DOF stiffness matrix is singular"
+        ) from exc
+    displacements[free] = free_solution
+    reaction_forces = (stiffness @ displacements - forces).reshape((-1, 3))
+
+    elasticity = constitutive_matrix(youngs_modulus, poisson_ratio)
+    element_strains = np.zeros((element_array.shape[0], 6), dtype=np.float64)
+    element_stresses = np.zeros((element_array.shape[0], 6), dtype=np.float64)
+    nodal_sum = np.zeros((node_array.shape[0], 6), dtype=np.float64)
+    nodal_weights = np.zeros(node_array.shape[0], dtype=np.float64)
+
+    for element_index, element in enumerate(element_array):
+        b_matrix, volume = _element_geometry(node_array[element])
+        dofs = np.array(
+            [[3 * node, 3 * node + 1, 3 * node + 2] for node in element],
+            dtype=np.int64,
+        ).ravel()
+        element_strains[element_index] = b_matrix @ displacements[dofs]
+        element_stresses[element_index] = elasticity @ element_strains[element_index]
+        for node in element:
+            nodal_sum[node] += element_stresses[element_index] * volume
+            nodal_weights[node] += volume
+
+    nodal_stresses = np.zeros_like(nodal_sum)
+    connected = nodal_weights > 0
+    nodal_stresses[connected] = nodal_sum[connected] / nodal_weights[connected, None]
+
+    return SolverResult(
+        displacements=displacements.reshape((-1, 3)),
+        element_stresses=element_stresses,
+        element_strains=element_strains,
+        nodal_stresses=nodal_stresses,
+        reaction_forces=reaction_forces,
+    )
+
+
+def nodal_von_mises(stress: np.ndarray) -> np.ndarray:
+    """Calculate nodal Von Mises stress from [xx, yy, zz, xy, yz, zx]."""
+
+    if not isinstance(stress, np.ndarray) or stress.ndim != 2 or stress.shape[1] != 6:
+        raise ValueError("stress must have shape (n_nodes, 6)")
+    if not np.issubdtype(stress.dtype, np.number) or not np.all(np.isfinite(stress)):
+        raise ValueError("stress must contain finite numeric values")
+    xx, yy, zz, xy, yz, zx = stress.T
+    return np.sqrt(
+        0.5
+        * (
+            (xx - yy) ** 2
+            + (yy - zz) ** 2
+            + (zz - xx) ** 2
+            + 6.0 * (xy ** 2 + yz ** 2 + zx ** 2)
+        )
+    )
+
+
+def solve_mesh(
+    mesh: "Mesh",
+    material: "LinearElasticMaterial",
+    boundary_conditions: "BoundaryConditions",
+) -> SolverResult:
+    """Solve existing project Mesh, material, and boundary-condition objects."""
+
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tetrahedra = np.asarray(mesh.tetrahedra, dtype=np.int64)
+    n_nodes = nodes.shape[0]
+    forces = np.zeros(3 * n_nodes, dtype=np.float64)
+
+    for load in boundary_conditions.forces:
+        for node in load.node_ids:
+            if node < 0 or node >= n_nodes:
+                raise ValueError("force boundary condition references an out-of-range node")
+            forces[3 * node:3 * node + 3] += np.asarray(load.components, dtype=np.float64)
+
+    fixed: list[int] = []
+    prescribed: list[float] = []
+    for constraint in boundary_conditions.displacements:
+        for node in constraint.node_ids:
+            if node < 0 or node >= n_nodes:
+                raise ValueError("displacement boundary condition references an out-of-range node")
+            for axis, value in enumerate(constraint.components):
+                if value is not None:
+                    fixed.append(3 * node + axis)
+                    prescribed.append(float(value))
+
+    if len(set(fixed)) != len(fixed):
+        raise ValueError("fixed DOFs must be unique")
+    if not fixed:
+        fixed_array = np.empty((0,), dtype=np.int64)
+        prescribed_array = np.empty((0,), dtype=np.float64)
+    else:
+        fixed_array = np.asarray(fixed, dtype=np.int64)
+        prescribed_array = np.asarray(prescribed, dtype=np.float64)
+
+    return solve_linear_elastic(
+        nodes,
+        tetrahedra,
+        material.youngs_modulus,
+        material.poisson_ratio,
+        forces,
+        fixed_array,
+        prescribed_array,
+    )
