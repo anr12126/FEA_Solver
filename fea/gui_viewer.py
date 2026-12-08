@@ -584,7 +584,7 @@ class SurfaceViewer:
         nodal_shear_force: np.ndarray | None = None,
         nodal_bending_moment: np.ndarray | None = None,
         display_field: str = "displacement",
-    ) -> None:
+    ) -> pv.UnstructuredGrid:
         if display_field not in _DISPLAY_FIELDS:
             valid = ", ".join(repr(key) for key in _DISPLAY_FIELDS)
             raise ValueError(f"display_field must be one of: {valid}")
@@ -671,6 +671,7 @@ class SurfaceViewer:
                 state.dark_mode,
                 preview=True,
             )
+        return grid
 
     def update_hovered_point_node(
         self,
@@ -690,6 +691,36 @@ class SurfaceViewer:
             pickable=False,
             name="hovered-point-node",
         )
+
+    def render_measurement(
+        self,
+        points: tuple[np.ndarray, ...],
+        *,
+        dark_mode: bool,
+    ) -> None:
+        for actor_name in ("measurement-line", "measurement-points"):
+            if actor_name in self._plotter.actors:
+                self._plotter.remove_actor(actor_name, render=False)
+        if not points:
+            return
+        point_array = np.asarray(points, dtype=np.float64)
+        color = "#facc15" if dark_mode else "#d97706"
+        self._plotter.add_points(
+            point_array,
+            color=color,
+            point_size=18,
+            render_points_as_spheres=True,
+            pickable=False,
+            name="measurement-points",
+        )
+        if len(point_array) == 2:
+            self._plotter.add_mesh(
+                pv.Line(point_array[0], point_array[1]),
+                color=color,
+                line_width=3,
+                pickable=False,
+                name="measurement-line",
+            )
 
     def _add_fixed_support_visuals(
         self,

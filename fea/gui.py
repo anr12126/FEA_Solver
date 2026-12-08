@@ -13,7 +13,7 @@ os.environ.setdefault("QT_API", "pyside6")
 
 import numpy as np
 import pyvista as pv
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 
 from .gui_model import (
@@ -42,9 +42,10 @@ from .gui_viewer import (
 )
 from .materials import get_material
 from .meshing import Mesh
-from .runner import AnalysisOutput, nodal_shear_and_bending_moment
+from .runner import AnalysisOutput, nodal_shear_and_bending_moment, source_unit_scale
+from .solver import nodal_von_mises as calculate_von_mises
 from .surface_selection import SurfaceRegion, SurfaceRegionSelector
-from .units import modulus_to_pascals
+from .units import modulus_to_pascals, pressure_to_pascals
 
 
 @dataclass(frozen=True)
@@ -60,6 +61,28 @@ class _TrimmedDoubleSpinBox(QtWidgets.QDoubleSpinBox):
         if decimal_point in text:
             text = text.rstrip("0").rstrip(decimal_point)
         return text
+
+
+class _PanelWheelEventFilter(QtCore.QObject):
+    def __init__(
+        self,
+        scroll_area: QtWidgets.QScrollArea,
+    ) -> None:
+        super().__init__(scroll_area)
+        self._scroll_area = scroll_area
+
+    def eventFilter(
+        self,
+        watched: QtCore.QObject,
+        event: QtCore.QEvent,
+    ) -> bool:
+        if (
+            event.type() == QtCore.QEvent.Type.Wheel
+            and isinstance(event, QtGui.QWheelEvent)
+        ):
+            self._scroll_area.wheelEvent(event)
+            return True
+        return super().eventFilter(watched, event)
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -86,15 +109,19 @@ class MainWindow(QtWidgets.QMainWindow):
         self._editing_fixture_region: SurfaceRegion | None = None
         self._selected_pressure_region: SurfaceRegion | None = None
         self._pressure_preview_active = False
+        self._active_load_preview: str | None = None
         self._pressure_entries: list[SurfacePressureInput] = []
         self._editing_pressure_index: int | None = None
         self._selected_point_node: int | None = None
         self._point_force_entries: list[PointForceInput] = []
         self._editing_point_force_index: int | None = None
+        self._measurement_node_ids: list[int] = []
+        self._probe_marker: tuple[str, int] | None = None
         self._worker: _MeshWorker | None = None
         self._analysis_worker: _AnalysisWorker | None = None
         self._save_worker: _SaveResultsWorker | None = None
         self._analysis_output: AnalysisOutput | None = None
+        self._displayed_result_grid: pv.UnstructuredGrid | None = None
         self._active_pick_kind: str | None = None
         self._hovered_surface_region: SurfaceRegion | None = None
         self._hovered_point_node: int | None = None
@@ -296,6 +323,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         pressure_group = QtWidgets.QGroupBox("Pressure load")
         pressure_group.setObjectName("pressureLoadSection")
+        self._pressure_group = pressure_group
         pressure_layout = QtWidgets.QVBoxLayout(pressure_group)
         self._select_pressure_button = QtWidgets.QPushButton("Pick pressure surface")
         self._select_pressure_button.setEnabled(False)
@@ -345,6 +373,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         point_load_group = QtWidgets.QGroupBox("Point load")
         point_load_group.setObjectName("pointLoadSection")
+        self._point_load_group = point_load_group
         point_load_layout = QtWidgets.QVBoxLayout(point_load_group)
         self._select_point_button = QtWidgets.QPushButton("Pick point-load node")
         self._select_point_button.setEnabled(False)
@@ -385,6 +414,58 @@ class MainWindow(QtWidgets.QMainWindow):
         ) = self._build_entry_list_controls(point_load_layout, max_height=96)
         controls_layout.addWidget(point_load_group)
 
+        measurement_group = QtWidgets.QGroupBox("Measure distance")
+        measurement_layout = QtWidgets.QVBoxLayout(measurement_group)
+        self._measure_button = QtWidgets.QPushButton("Measure distance")
+        self._measure_button.setEnabled(False)
+        self._measurement_status = QtWidgets.QLabel(
+            "Pick two mesh nodes; distance uses the selected STL length unit."
+        )
+        self._measurement_status.setWordWrap(True)
+        measurement_layout.addWidget(self._measure_button)
+        measurement_layout.addWidget(self._measurement_status)
+        controls_layout.addWidget(measurement_group)
+
+        probe_group = QtWidgets.QGroupBox("Probe results")
+        probe_layout = QtWidgets.QVBoxLayout(probe_group)
+        probe_form = QtWidgets.QFormLayout()
+        self._probe_entity = QtWidgets.QComboBox()
+        self._probe_entity.addItem("Node", "node")
+        self._probe_entity.addItem("Element", "element")
+        self._probe_quantity = QtWidgets.QComboBox()
+        self._probe_quantity.addItem("Displacement", "displacement")
+        self._probe_quantity.addItem("Stress", "stress")
+        self._probe_stress_unit = QtWidgets.QComboBox()
+        self._probe_stress_unit.addItems(("MPa", "kPa", "Pa", "psi"))
+        self._probe_stress_unit_label = QtWidgets.QLabel("Stress unit:")
+        probe_form.addRow("Probe:", self._probe_entity)
+        probe_form.addRow("Result:", self._probe_quantity)
+        probe_form.addRow(self._probe_stress_unit_label, self._probe_stress_unit)
+        self._probe_button = QtWidgets.QPushButton("Probe results")
+        self._probe_button.setEnabled(False)
+        self._probe_status = QtWidgets.QLabel(
+            "Run an analysis to probe node or element results."
+        )
+        self._probe_status.setWordWrap(True)
+        self._probe_table = QtWidgets.QTableWidget(0, 5)
+        self._probe_table.setHorizontalHeaderLabels(
+            ("Entity", "Result", "Components", "Magnitude / Von Mises", "Unit")
+        )
+        self._probe_table.setEditTriggers(
+            QtWidgets.QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+        self._probe_table.setSelectionBehavior(
+            QtWidgets.QAbstractItemView.SelectionBehavior.SelectRows
+        )
+        self._probe_table.setMaximumHeight(160)
+        self._probe_clear_button = QtWidgets.QPushButton("Clear probe table")
+        self._probe_clear_button.setEnabled(False)
+        probe_layout.addLayout(probe_form)
+        probe_layout.addWidget(self._probe_button)
+        probe_layout.addWidget(self._probe_status)
+        probe_layout.addWidget(self._probe_table)
+        probe_layout.addWidget(self._probe_clear_button)
+
         self._reset_boundaries_button = QtWidgets.QPushButton(
             "Reset all loads && fixtures"
         )
@@ -417,6 +498,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_results_button.setEnabled(False)
         deformation_layout.addRow(self._save_results_button)
         controls_layout.addWidget(deformation_group)
+        controls_layout.addWidget(probe_group)
 
         controls_layout.addStretch(1)
 
@@ -426,6 +508,13 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_scroll.setMinimumWidth(458)
         controls_scroll.setMaximumWidth(506)
         controls_scroll.setWidget(controls)
+        self._panel_wheel_filter = _PanelWheelEventFilter(controls_scroll)
+        for input_widget in (
+            *controls.findChildren(QtWidgets.QComboBox),
+            *controls.findChildren(QtWidgets.QAbstractSpinBox),
+            *controls.findChildren(QtWidgets.QLineEdit),
+        ):
+            input_widget.installEventFilter(self._panel_wheel_filter)
 
         viewer_frame = QtWidgets.QFrame()
         viewer_frame.setObjectName("viewerPanel")
@@ -508,6 +597,15 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._select_pressure_button.clicked.connect(self._pick_pressure_surface)
         self._select_point_button.clicked.connect(self._pick_point_node)
+        self._measure_button.clicked.connect(self._toggle_measurement)
+        self._probe_button.clicked.connect(self._toggle_probe)
+        self._probe_clear_button.clicked.connect(self._clear_probe_table)
+        self._probe_entity.currentIndexChanged.connect(
+            self._on_probe_entity_changed
+        )
+        self._probe_quantity.currentIndexChanged.connect(
+            self._update_probe_quantity_controls
+        )
         self._add_pressure_button.clicked.connect(self._add_pressure)
         self._cancel_pressure_edit_button.clicked.connect(self._cancel_pressure_edit)
         self._edit_pressure_button.clicked.connect(self._edit_selected_pressure)
@@ -548,6 +646,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._deformation_scale.valueChanged.connect(self._render_deformed_mesh)
         self._displayed_modulus_unit = self._modulus_unit.currentText()
         self._update_material_controls(self._material.currentText())
+        self._update_probe_quantity_controls()
+        application = QtWidgets.QApplication.instance()
+        if application is not None:
+            application.focusChanged.connect(self._on_load_editor_focus_changed)
 
     @QtCore.Slot(int)
     def _on_theme_changed(self, _index: int) -> None:
@@ -574,7 +676,9 @@ class MainWindow(QtWidgets.QMainWindow):
             active_pick_kind = self._active_pick_kind
             self._cancel_picking()
             self._render_surface()
-            if active_pick_kind is not None:
+            if active_pick_kind == "measure":
+                self._start_model_picking("measure")
+            elif active_pick_kind is not None:
                 self._toggle_picking(active_pick_kind)
         elif self._stl_surface is not None:
             self._render_stl_preview()
@@ -839,6 +943,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._fixed_region = None
         self._selected_pressure_region = None
         self._pressure_preview_active = False
+        self._active_load_preview = None
         self._selected_point_node = None
         self._pressure_entries.clear()
         self._pressure_list.clear()
@@ -879,6 +984,10 @@ class MainWindow(QtWidgets.QMainWindow):
     def _clear_preview_mesh(self) -> None:
         self._clear_boundaries_and_loads()
         self._mesh = None
+        self._measurement_node_ids.clear()
+        self._measurement_status.setText(
+            "Pick two mesh nodes; distance uses the selected STL length unit."
+        )
         self._surface = None
         self._surface_faces = ()
         self._surface_region_selector = None
@@ -889,6 +998,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._select_surface_button.setEnabled(False)
         self._select_pressure_button.setEnabled(False)
         self._select_point_button.setEnabled(False)
+        self._measure_button.setEnabled(False)
         self._run_button.setEnabled(False)
         self._reset_boundaries_button.setEnabled(False)
         self._stl_preview_path = None
@@ -897,10 +1007,15 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _discard_analysis_output(self) -> bool:
         had_output = self._analysis_output is not None
+        if self._picking_enabled and self._active_pick_kind in ("measure", "probe"):
+            self._cancel_picking()
         self._analysis_output = None
+        self._displayed_result_grid = None
         self._result_field.setEnabled(False)
         self._deformation_scale.setEnabled(False)
         self._save_results_button.setEnabled(False)
+        self._probe_button.setEnabled(False)
+        self._clear_probe_table()
         return had_output
 
     def _clear_viewer(self) -> None:
@@ -951,6 +1066,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._select_surface_button.setEnabled(enabled and self._surface is not None)
         self._select_pressure_button.setEnabled(enabled and self._surface is not None)
         self._select_point_button.setEnabled(enabled and self._surface is not None)
+        self._measure_button.setEnabled(enabled and self._mesh is not None)
+        self._probe_button.setEnabled(enabled and self._analysis_output is not None)
         self._update_run_button(busy=busy)
 
     def _update_run_button(self, *, busy: bool) -> None:
@@ -989,6 +1106,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._select_surface_button.setEnabled(self._surface is not None)
             self._select_pressure_button.setEnabled(self._surface is not None)
             self._select_point_button.setEnabled(self._surface is not None)
+            self._measure_button.setEnabled(self._mesh is not None)
             self._status.setText(f"Could not inspect generated mesh surface: {exc}")
             return
 
@@ -1002,10 +1120,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._hovered_surface_region = None
         self._hovered_point_node = None
         self._hover_region_cache.clear()
+        self._measurement_node_ids.clear()
+        self._measurement_status.setText(
+            "Pick two mesh nodes; distance uses the selected STL length unit."
+        )
         self._clear_boundaries_and_loads()
         self._select_surface_button.setEnabled(True)
         self._select_pressure_button.setEnabled(True)
         self._select_point_button.setEnabled(True)
+        self._measure_button.setEnabled(True)
         self._update_run_button(busy=False)
         self._render_surface(reset_camera=True)
         self._status.setText(
@@ -1039,6 +1162,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._select_pressure_button.setText("Pick pressure surface")
         self._select_point_button.setText("Pick point-load node")
+        self._measure_button.setText("Measure distance")
+        self._probe_button.setText("Probe results")
 
     def _start_surface_hover(self) -> None:
         self._viewer.start_surface_hover(self._set_hovered_surface_cell)
@@ -1119,17 +1244,359 @@ class MainWindow(QtWidgets.QMainWindow):
     def _pick_point_node(self) -> None:
         self._toggle_picking("point")
 
+    @QtCore.Slot()
+    def _toggle_measurement(self) -> None:
+        if self._mesh is None or self._surface is None:
+            self._status.setText("Generate a preview mesh before measuring.")
+            return
+        if self._active_pick_kind == "measure":
+            self._cancel_picking()
+            self._measurement_node_ids.clear()
+            self._render_current_model()
+            self._measurement_status.setText(
+                "Measurement cancelled. Pick two mesh nodes to measure a distance."
+            )
+            self._status.setText("Measurement cancelled.")
+            return
+
+        self._cancel_picking()
+        self._active_load_preview = None
+        self._measurement_node_ids.clear()
+        self._render_current_model()
+        self._measurement_status.setText("Pick the first mesh node.")
+        self._status.setText("Pick two mesh nodes to measure their distance.")
+        self._start_model_picking("measure")
+
+    def _start_model_picking(self, kind: str) -> None:
+        self._active_pick_kind = kind
+        self._picking_enabled = True
+        picker_mode = "point"
+        if kind == "probe":
+            picker_mode = (
+                "point" if self._probe_entity.currentData() == "node" else "cell"
+            )
+            self._probe_button.setText("Cancel probing")
+        else:
+            self._measure_button.setText("Cancel measurement")
+        self.plotter.enable_surface_point_picking(
+            callback=self._on_pick,
+            show_message=False,
+            show_point=False,
+            left_clicking=True,
+            picker=picker_mode,
+        )
+        actor_name = (
+            "deformed-mesh" if self._analysis_output is not None else "boundary-surface"
+        )
+        actor = self.plotter.actors.get(actor_name)
+        picker = getattr(self.plotter.iren, "picker", None)
+        if (
+            actor is not None
+            and picker is not None
+            and hasattr(picker, "PickFromListOn")
+            and hasattr(picker, "AddPickList")
+        ):
+            picker.PickFromListOn()
+            picker.AddPickList(actor)
+
+    def _displayed_model_nodes(self) -> np.ndarray:
+        output = self._analysis_output
+        if output is None:
+            if self._mesh is None:
+                return np.empty((0, 3), dtype=np.float64)
+            return np.asarray(self._mesh.nodes, dtype=np.float64)
+        return (
+            np.asarray(output.mesh.nodes, dtype=np.float64)
+            + np.asarray(output.result.displacements, dtype=np.float64)
+            * self._deformation_scale.value()
+        )
+
+    def _nearest_displayed_node_id(self, picked: np.ndarray) -> int:
+        point = np.asarray(picked, dtype=np.float64)
+        node_positions = self._displayed_model_nodes()
+        if (
+            point.shape != (3,)
+            or not np.all(np.isfinite(point))
+            or node_positions.ndim != 2
+            or node_positions.shape[1] != 3
+            or len(node_positions) == 0
+        ):
+            raise ValueError("picked point and displayed mesh nodes must be valid")
+        return int(np.argmin(np.linalg.norm(node_positions - point, axis=1)))
+
+    def _measurement_distance(self, first_node: int, second_node: int) -> float:
+        output = self._analysis_output
+        if output is None:
+            if self._mesh is None:
+                raise ValueError("mesh is unavailable")
+            node_positions = np.asarray(self._mesh.nodes, dtype=np.float64)
+        else:
+            node_positions = np.asarray(output.mesh.nodes, dtype=np.float64)
+        distance = float(
+            np.linalg.norm(node_positions[second_node] - node_positions[first_node])
+        )
+        if output is not None:
+            distance /= source_unit_scale(self._unit.currentText())
+        return distance
+
+    def _render_current_model(self) -> None:
+        if self._analysis_output is not None:
+            self._render_deformed_mesh()
+        else:
+            self._render_surface()
+
+    def _render_measurement_overlay(self) -> None:
+        node_positions = self._displayed_model_nodes()
+        if len(node_positions) == 0:
+            self._viewer.render_measurement((), dark_mode=self._dark_mode)
+            return
+        points = tuple(
+            node_positions[node_id] for node_id in self._measurement_node_ids
+        )
+        self._viewer.render_measurement(points, dark_mode=self._dark_mode)
+
+    def _on_measure_pick(self, picked: np.ndarray | None) -> None:
+        if picked is None:
+            self._measurement_status.setText("No mesh node was picked. Try again.")
+            return
+        try:
+            node_id = self._nearest_displayed_node_id(picked)
+        except ValueError as exc:
+            self._measurement_status.setText(f"Could not measure this point: {exc}")
+            return
+
+        self._measurement_node_ids.append(node_id)
+        if len(self._measurement_node_ids) == 1:
+            self._measurement_status.setText(
+                f"First point: node {node_id}. Pick the second mesh node."
+            )
+            self._render_measurement_overlay()
+            return
+
+        first_node, second_node = self._measurement_node_ids[-2:]
+        distance = self._measurement_distance(first_node, second_node)
+        unit = self._unit.currentText()
+        self._measurement_status.setText(
+            f"Distance: {distance:.6g} {unit} "
+            f"(nodes {first_node} to {second_node})."
+        )
+        self._status.setText(
+            f"Measured {distance:.6g} {unit} between nodes {first_node} and {second_node}."
+        )
+        self.plotter.disable_picking()
+        self._picking_enabled = False
+        self._active_pick_kind = None
+        self._measure_button.setText("Measure distance")
+        self._render_measurement_overlay()
+
+    @QtCore.Slot()
+    def _toggle_probe(self) -> None:
+        if self._analysis_output is None:
+            self._probe_status.setText("Run an analysis before probing results.")
+            return
+        if self._active_pick_kind == "probe":
+            self._cancel_picking()
+            self._render_deformed_mesh()
+            self._probe_status.setText("Probing cancelled.")
+            return
+        if self._active_pick_kind == "measure":
+            self._measurement_node_ids.clear()
+        self._cancel_picking()
+        self._active_load_preview = None
+        self._render_deformed_mesh()
+        self._probe_status.setText(
+            f"Click a {self._probe_entity.currentText().lower()} to inspect results."
+        )
+        self._start_model_picking("probe")
+
+    @QtCore.Slot(int)
+    def _on_probe_entity_changed(self, _index: int) -> None:
+        if self._active_pick_kind != "probe":
+            return
+        self._cancel_picking()
+        self._render_deformed_mesh()
+        self._probe_status.setText(
+            f"Click a {self._probe_entity.currentText().lower()} to inspect results."
+        )
+        self._start_model_picking("probe")
+
+    def _probe_values(
+        self,
+        entity: str,
+        entity_id: int,
+        quantity: str,
+    ) -> tuple[tuple[str, ...], np.ndarray, str, float, str]:
+        output = self._analysis_output
+        if output is None:
+            raise ValueError("analysis results are unavailable")
+        if entity == "node":
+            entity_count = len(output.mesh.nodes)
+        elif entity == "element":
+            entity_count = len(output.mesh.tetrahedra)
+        else:
+            raise ValueError("probe entity must be 'node' or 'element'")
+        if entity_id < 0 or entity_id >= entity_count:
+            raise ValueError(f"{entity} ID is out of range")
+
+        if quantity == "displacement":
+            displacements = np.asarray(output.result.displacements, dtype=np.float64)
+            if entity == "node":
+                vector_m = displacements[entity_id]
+            else:
+                node_ids = np.asarray(output.mesh.tetrahedra[entity_id], dtype=np.int64)
+                vector_m = np.mean(displacements[node_ids], axis=0)
+            unit = self._unit.currentText()
+            vector = vector_m / source_unit_scale(unit)
+            return (
+                ("X", "Y", "Z"),
+                vector,
+                "Magnitude",
+                float(np.linalg.norm(vector)),
+                unit,
+            )
+
+        if quantity == "stress":
+            stresses = (
+                output.result.nodal_stresses
+                if entity == "node"
+                else output.result.element_stresses
+            )
+            stress_pa = np.asarray(stresses[entity_id], dtype=np.float64)
+            unit = self._probe_stress_unit.currentText()
+            unit_scale = pressure_to_pascals(1.0, unit)
+            if entity == "node":
+                von_mises_pa = float(output.nodal_von_mises[entity_id])
+            else:
+                von_mises_pa = float(
+                    calculate_von_mises(stress_pa.reshape((1, 6)))[0]
+                )
+            return (
+                ("xx", "yy", "zz", "xy", "yz", "zx"),
+                stress_pa / unit_scale,
+                "Von Mises",
+                von_mises_pa / unit_scale,
+                unit,
+            )
+
+        raise ValueError("probe result must be 'displacement' or 'stress'")
+
+    def _on_probe_pick(self, picked: np.ndarray | None) -> None:
+        output = self._analysis_output
+        if output is None or picked is None:
+            self._probe_status.setText("No result location was picked. Try again.")
+            return
+        entity = str(self._probe_entity.currentData())
+        try:
+            if entity == "node":
+                entity_id = self._nearest_displayed_node_id(picked)
+            else:
+                grid = self._displayed_result_grid
+                if grid is None:
+                    raise ValueError("deformed mesh is unavailable")
+                entity_id = int(grid.find_closest_cell(picked))
+                if entity_id < 0 or entity_id >= len(output.mesh.tetrahedra):
+                    raise ValueError("picked location does not match an element")
+            (
+                component_names,
+                component_values,
+                scalar_name,
+                scalar_value,
+                unit,
+            ) = self._probe_values(
+                entity,
+                entity_id,
+                str(self._probe_quantity.currentData()),
+            )
+        except (IndexError, ValueError) as exc:
+            self._probe_status.setText(f"Could not probe this location: {exc}")
+            return
+
+        components_text = ", ".join(
+            f"{name}={value:.6g}"
+            for name, value in zip(component_names, component_values)
+        )
+        summary = (
+            f"{entity.title()} {entity_id} | {self._probe_quantity.currentText()}: "
+            f"{components_text}; {scalar_name}={scalar_value:.6g} {unit}"
+        )
+        self._probe_status.setText(summary)
+        row = self._probe_table.rowCount()
+        self._probe_table.insertRow(row)
+        values = (
+            f"{entity.title()} {entity_id}",
+            self._probe_quantity.currentText(),
+            components_text,
+            f"{scalar_name}={scalar_value:.6g}",
+            unit,
+        )
+        for column, value in enumerate(values):
+            self._probe_table.setItem(
+                row,
+                column,
+                QtWidgets.QTableWidgetItem(value),
+            )
+        self._probe_table.scrollToBottom()
+        self._probe_clear_button.setEnabled(True)
+        self._probe_marker = (entity, entity_id)
+        self._render_probe_marker()
+
+    def _render_probe_marker(self) -> None:
+        if "probe-selection-marker" in self.plotter.actors:
+            self.plotter.remove_actor("probe-selection-marker", render=False)
+        output = self._analysis_output
+        if output is None or self._probe_marker is None:
+            return
+        entity, entity_id = self._probe_marker
+        node_positions = self._displayed_model_nodes()
+        if entity == "node":
+            points = node_positions[entity_id : entity_id + 1]
+        else:
+            node_ids = np.asarray(output.mesh.tetrahedra[entity_id], dtype=np.int64)
+            points = np.mean(node_positions[node_ids], axis=0).reshape((1, 3))
+        self.plotter.add_points(
+            points,
+            color="#facc15" if self._dark_mode else "#d97706",
+            point_size=20,
+            render_points_as_spheres=True,
+            pickable=False,
+            name="probe-selection-marker",
+        )
+
+    @QtCore.Slot()
+    def _clear_probe_table(self) -> None:
+        self._probe_table.setRowCount(0)
+        self._probe_clear_button.setEnabled(False)
+        self._probe_marker = None
+        if "probe-selection-marker" in self.plotter.actors:
+            self.plotter.remove_actor("probe-selection-marker", render=False)
+            self.plotter.render()
+        self._probe_status.setText(
+            "Click a node or element to inspect results."
+            if self._analysis_output is not None
+            else "Run an analysis to probe node or element results."
+        )
+
+    @QtCore.Slot()
+    def _update_probe_quantity_controls(self, *_: object) -> None:
+        show_stress_unit = self._probe_quantity.currentData() == "stress"
+        self._probe_stress_unit.setVisible(show_stress_unit)
+        self._probe_stress_unit_label.setVisible(show_stress_unit)
+
     def _toggle_picking(self, kind: str) -> None:
         if self._surface is None:
             self._status.setText("Generate a preview mesh before selecting a boundary.")
             return
         if self._picking_enabled and self._active_pick_kind == kind:
             self._cancel_picking()
+            self._active_load_preview = None
             self._render_surface()
             self._status.setText("Selection cancelled.")
             return
 
+        if self._active_pick_kind == "measure":
+            self._measurement_node_ids.clear()
         self._cancel_picking()
+        self._active_load_preview = None
         had_analysis = self._discard_analysis_output()
         self._render_surface(reset_camera=had_analysis)
         self._active_pick_kind = kind
@@ -1167,6 +1634,12 @@ class MainWindow(QtWidgets.QMainWindow):
             self._start_point_hover()
 
     def _on_pick(self, picked: np.ndarray | None) -> None:
+        if self._active_pick_kind == "measure":
+            self._on_measure_pick(picked)
+            return
+        if self._active_pick_kind == "probe":
+            self._on_probe_pick(picked)
+            return
         self.plotter.disable_picking()
         self._picking_enabled = False
         kind = self._active_pick_kind
@@ -1191,6 +1664,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 self._status.setText(f"Could not identify the picked mesh node: {exc}")
                 return
             self._selected_point_node = node_id
+            self._active_load_preview = "point"
             self._point_selection_status.setText(f"Point-load node: {node_id}")
             self._add_point_force_button.setEnabled(True)
             self._update_run_button(busy=False)
@@ -1234,6 +1708,7 @@ class MainWindow(QtWidgets.QMainWindow):
         else:
             self._selected_pressure_region = region
             self._pressure_preview_active = True
+            self._active_load_preview = "pressure"
             self._pressure_selection_status.setText(
                 f"Pressure patch: {len(region.node_ids):,} nodes across "
                 f"{len(region.cell_ids):,} triangles; area "
@@ -1279,8 +1754,17 @@ class MainWindow(QtWidgets.QMainWindow):
         state = self._surface_viewer_state()
         if state is None:
             return
+        restart_measurement = (
+            self._picking_enabled and self._active_pick_kind == "measure"
+        )
+        if restart_measurement:
+            self.plotter.disable_picking()
+            self._picking_enabled = False
         self._clear_viewer()
         self._viewer.render_surface(state)
+        self._render_measurement_overlay()
+        if restart_measurement:
+            self._start_model_picking("measure")
         if reset_camera:
             reset_camera_y_up(self.plotter)
 
@@ -1292,7 +1776,12 @@ class MainWindow(QtWidgets.QMainWindow):
     def _current_pressure_preview(self) -> SurfacePressureInput | None:
         region = self._selected_pressure_region
         magnitude = self._pressure_value.value()
-        if not self._pressure_preview_active or region is None or magnitude == 0:
+        if (
+            self._active_load_preview != "pressure"
+            or not self._pressure_preview_active
+            or region is None
+            or magnitude == 0
+        ):
             return None
         return SurfacePressureInput(
             region=region,
@@ -1308,8 +1797,12 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.Slot()
     def _on_pressure_preview_changed(self, *_: object) -> None:
-        if self._selected_pressure_region is None:
+        if (
+            self._selected_pressure_region is None
+            or self._active_pick_kind is not None
+        ):
             return
+        self._active_load_preview = "pressure"
         self._pressure_preview_active = True
         if self._analysis_output is not None:
             self._render_deformed_mesh()
@@ -1317,7 +1810,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._render_surface()
 
     def _current_point_force_preview(self) -> PointForceInput | None:
-        if self._selected_point_node is None:
+        if (
+            self._active_load_preview != "point"
+            or self._selected_point_node is None
+        ):
             return None
         return PointForceInput(
             node_id=self._selected_point_node,
@@ -1333,6 +1829,11 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._updating_point_force_fields:
             return
         preview_force = self._current_point_force_preview()
+        if preview_force is None:
+            if self._selected_point_node is None or self._active_pick_kind is not None:
+                return
+            self._active_load_preview = "point"
+            preview_force = self._current_point_force_preview()
         if preview_force is None:
             self._point_force_preview_status.setText(
                 "Pick a node and enter a nonzero force to preview it."
@@ -1357,6 +1858,28 @@ class MainWindow(QtWidgets.QMainWindow):
             self._render_deformed_mesh()
         elif self._surface is not None:
             self._render_surface()
+
+    def _on_load_editor_focus_changed(
+        self,
+        _old_widget: QtWidgets.QWidget | None,
+        new_widget: QtWidgets.QWidget | None,
+    ) -> None:
+        owner = None
+        if new_widget is not None and self._pressure_group.isAncestorOf(new_widget):
+            owner = "pressure"
+        elif new_widget is not None and self._point_load_group.isAncestorOf(new_widget):
+            owner = "point"
+        if owner == "pressure" and self._selected_pressure_region is None:
+            owner = None
+        if owner == "point" and self._selected_point_node is None:
+            owner = None
+        if owner == self._active_load_preview:
+            return
+        self._active_load_preview = owner
+        if self._picking_enabled:
+            return
+        if self._surface is not None:
+            self._render_current_model()
 
     @QtCore.Slot(str)
     def _update_material_controls(self, material_name: str) -> None:
@@ -1441,6 +1964,13 @@ class MainWindow(QtWidgets.QMainWindow):
             self._edit_pressure_button,
             self._remove_pressure_button,
             self._select_point_button,
+            self._measure_button,
+            self._probe_entity,
+            self._probe_quantity,
+            self._probe_stress_unit,
+            self._probe_button,
+            self._probe_table,
+            self._probe_clear_button,
             *self._force_components.values(),
             self._force_unit,
             self._add_point_force_button,
@@ -1461,6 +1991,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._select_surface_button.setEnabled(self._surface is not None)
             self._select_pressure_button.setEnabled(self._surface is not None)
             self._select_point_button.setEnabled(self._surface is not None)
+            self._measure_button.setEnabled(self._mesh is not None)
+            self._probe_button.setEnabled(self._analysis_output is not None)
             self._update_fixture_controls()
             self._update_pressure_controls()
             self._update_point_force_controls()
@@ -1562,6 +2094,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._editing_pressure_index = row
         self._selected_pressure_region = pressure.region
         self._pressure_preview_active = True
+        self._active_load_preview = "pressure"
         self._pressure_value.setValue(pressure.magnitude)
         self._pressure_unit.setCurrentText(pressure.unit)
         direction_index = self._pressure_direction.findData(pressure.direction_mode)
@@ -1585,6 +2118,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._cancel_picking()
         self._editing_pressure_index = None
         self._pressure_preview_active = False
+        self._active_load_preview = None
         self._update_pressure_controls()
         self._render_surface()
         self._status.setText("Pressure edit cancelled.")
@@ -1601,6 +2135,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._cancel_picking()
         self._editing_point_force_index = row
         self._selected_point_node = point_force.node_id
+        self._active_load_preview = "point"
         self._point_selection_status.setText(
             f"Point-load node: {point_force.node_id}"
         )
@@ -1623,6 +2158,7 @@ class MainWindow(QtWidgets.QMainWindow):
             return
         self._cancel_picking()
         self._editing_point_force_index = None
+        self._active_load_preview = None
         self._update_point_force_controls()
         self._render_surface()
         self._status.setText("Point-force edit cancelled.")
@@ -1660,6 +2196,7 @@ class MainWindow(QtWidgets.QMainWindow):
             status_message = "Distributed pressure load added to the analysis."
 
         self._pressure_preview_active = False
+        self._active_load_preview = None
         had_analysis = self._discard_analysis_output()
         self._update_pressure_controls()
         self._update_run_button(busy=False)
@@ -1710,6 +2247,7 @@ class MainWindow(QtWidgets.QMainWindow):
                 component.setValue(0.0)
         finally:
             self._updating_point_force_fields = False
+        self._active_load_preview = None
         self._point_force_preview_status.setText(
             "Force saved. Enter components to preview another."
             if editing_point
@@ -1743,6 +2281,7 @@ class MainWindow(QtWidgets.QMainWindow):
         ):
             self._selected_pressure_region = None
             self._pressure_preview_active = False
+            self._active_load_preview = None
             self._pressure_selection_status.setText("No pressure surface picked")
         had_analysis = self._discard_analysis_output()
         self._update_pressure_controls()
@@ -1894,6 +2433,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         self._analysis_output = result
+        self._clear_probe_table()
+        self._probe_button.setEnabled(True)
         nodes = np.asarray(result.mesh.nodes, dtype=np.float64)
         max_displacement = float(
             np.max(np.linalg.norm(result.result.displacements, axis=1))
@@ -1947,6 +2488,15 @@ class MainWindow(QtWidgets.QMainWindow):
         state = self._surface_viewer_state()
         if output is None or state is None:
             return
+        restart_pick_kind = (
+            self._active_pick_kind
+            if self._picking_enabled
+            and self._active_pick_kind in ("measure", "probe")
+            else None
+        )
+        if restart_pick_kind is not None:
+            self.plotter.disable_picking()
+            self._picking_enabled = False
         display_scale = self._deformation_scale.value() if scale is None else scale
         display_field = str(self._result_field.currentData() or "displacement")
         applied_forces = getattr(output, "applied_forces", None)
@@ -1960,7 +2510,7 @@ class MainWindow(QtWidgets.QMainWindow):
             else (None, None)
         )
         self._clear_viewer()
-        self._viewer.render_deformed_mesh(
+        self._displayed_result_grid = self._viewer.render_deformed_mesh(
             output.mesh,
             output.result.displacements,
             display_scale,
@@ -1970,10 +2520,17 @@ class MainWindow(QtWidgets.QMainWindow):
             nodal_bending_moment=bending_moment,
             display_field=display_field,
         )
+        self._render_measurement_overlay()
+        self._render_probe_marker()
+        if restart_pick_kind is not None:
+            self._start_model_picking(restart_pick_kind)
 
     def closeEvent(self, event: QtCore.QEvent) -> None:
         if self._worker is not None:
             self._worker.cancel()
+        application = QtWidgets.QApplication.instance()
+        if application is not None:
+            application.focusChanged.disconnect(self._on_load_editor_focus_changed)
         self.plotter.deep_clean()
         self.plotter.close()
         super().closeEvent(event)

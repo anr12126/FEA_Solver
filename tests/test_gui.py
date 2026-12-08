@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from fea.gui import MainWindow, main
 from fea.gui_viewer import _pressure_arrow, surface_polydata
@@ -49,6 +49,66 @@ class GuiInteractionTests(unittest.TestCase):
         finally:
             window.close()
 
+    def test_wheel_over_input_controls_does_not_change_their_values(self) -> None:
+        window = MainWindow()
+        try:
+            window.resize(1080, 700)
+            window.show()
+            self.application.processEvents()
+            scroll_area = window.findChild(QtWidgets.QScrollArea)
+            self.assertIsNotNone(scroll_area)
+            scrollbar = scroll_area.verticalScrollBar()
+            self.assertGreater(scrollbar.maximum(), 0)
+            scrollbar.setValue(0)
+
+            wheel = QtGui.QWheelEvent(
+                QtCore.QPointF(),
+                QtCore.QPointF(),
+                QtCore.QPoint(),
+                QtCore.QPoint(0, -120),
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            QtWidgets.QApplication.sendEvent(window._mesh_size, wheel)
+            self.assertEqual(100.0, window._mesh_size.value())
+            self.assertGreater(scrollbar.value(), 0)
+
+            scrollbar.setValue(0)
+            wheel = QtGui.QWheelEvent(
+                QtCore.QPointF(),
+                QtCore.QPointF(),
+                QtCore.QPoint(),
+                QtCore.QPoint(0, -120),
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            selected_unit = window._unit.currentText()
+            QtWidgets.QApplication.sendEvent(window._unit, wheel)
+            self.assertEqual(selected_unit, window._unit.currentText())
+            self.assertGreater(scrollbar.value(), 0)
+
+            scrollbar.setValue(0)
+            wheel = QtGui.QWheelEvent(
+                QtCore.QPointF(),
+                QtCore.QPointF(),
+                QtCore.QPoint(),
+                QtCore.QPoint(0, -120),
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            stl_path = window._stl_path.text()
+            QtWidgets.QApplication.sendEvent(window._stl_path, wheel)
+            self.assertEqual(stl_path, window._stl_path.text())
+            self.assertGreater(scrollbar.value(), 0)
+        finally:
+            window.close()
+
     def test_simple_beam_is_preselected_without_starting_meshing(self) -> None:
         window = MainWindow()
         try:
@@ -58,6 +118,144 @@ class GuiInteractionTests(unittest.TestCase):
             self.assertIn("stl-preview", window.plotter.actors)
             self.assertEqual((0.0, 1.0, 0.0), window.plotter.camera.up)
             self.assertIn("Generate a preview mesh", window._status.text())
+        finally:
+            window.close()
+
+    def test_measurement_uses_selected_length_unit(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (0.003, 0.004, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        window._unit.setCurrentText("mm")
+        window._mesh = mesh
+        selector = SurfaceRegionSelector(mesh)
+        window._surface_region_selector = selector
+        window._surface_faces = selector.faces
+        window._surface = surface_polydata(mesh, selector.faces)
+        window._analysis_output = AnalysisOutput(
+            output_path=None,
+            mesh=mesh,
+            result=SolverResult(
+                displacements=np.zeros((4, 3)),
+                element_stresses=np.zeros((1, 6)),
+                element_strains=np.zeros((1, 6)),
+                nodal_stresses=np.zeros((4, 6)),
+                reaction_forces=np.zeros((4, 3)),
+            ),
+            nodal_von_mises=np.zeros(4),
+            archive_metadata={},
+        )
+        try:
+            with (
+                patch.object(
+                    window.plotter,
+                    "enable_surface_point_picking",
+                ) as enable,
+                patch.object(window.plotter, "disable_picking"),
+            ):
+                window._toggle_measurement()
+                self.assertEqual("point", enable.call_args.kwargs["picker"])
+                window._on_pick(np.array((0.0, 0.0, 0.0)))
+                self.assertIn("Pick the second", window._measurement_status.text())
+                window._on_pick(np.array((0.003, 0.004, 0.0)))
+
+            self.assertIn("Distance: 5 mm", window._measurement_status.text())
+            self.assertEqual([0, 1], window._measurement_node_ids)
+            self.assertFalse(window._picking_enabled)
+            self.assertIn("measurement-line", window.plotter.actors)
+        finally:
+            window.close()
+
+    def test_node_and_element_probes_accumulate_unit_aware_results(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (0.01, 0.0, 0.0),
+                (0.0, 0.01, 0.0),
+                (0.0, 0.0, 0.01),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        displacements = np.array(
+            (
+                (0.0, 0.0, 0.0),
+                (0.001, 0.0, 0.0),
+                (0.0, 0.0, 0.0),
+                (0.0, 0.0, 0.0),
+            )
+        )
+        nodal_stresses = np.zeros((4, 6))
+        nodal_stresses[1, 0] = 1_000_000.0
+        element_stresses = np.array([[2_000_000.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+        output = AnalysisOutput(
+            output_path=None,
+            mesh=mesh,
+            result=SolverResult(
+                displacements=displacements,
+                element_stresses=element_stresses,
+                element_strains=np.zeros((1, 6)),
+                nodal_stresses=nodal_stresses,
+                reaction_forces=np.zeros((4, 3)),
+            ),
+            nodal_von_mises=np.array([0.0, 1_000_000.0, 0.0, 0.0]),
+            archive_metadata={},
+        )
+        window._unit.setCurrentText("mm")
+        window._mesh = mesh
+        window._analysis_output = output
+        selector = SurfaceRegionSelector(mesh)
+        window._surface_region_selector = selector
+        window._surface_faces = selector.faces
+        window._surface = surface_polydata(mesh, selector.faces)
+        try:
+            window._render_deformed_mesh()
+            with (
+                patch.object(window.plotter, "enable_surface_point_picking") as enable,
+                patch.object(window.plotter, "disable_picking"),
+            ):
+                window._toggle_probe()
+                self.assertEqual("point", enable.call_args.kwargs["picker"])
+                window._probe_entity.setCurrentIndex(1)
+                self.assertEqual("cell", enable.call_args.kwargs["picker"])
+                window._cancel_picking()
+            window._probe_entity.setCurrentIndex(0)
+
+            node_pick = np.asarray(mesh.nodes[1]) + displacements[1]
+            window._on_probe_pick(node_pick)
+
+            self.assertEqual(1, window._probe_table.rowCount())
+            self.assertIn("X=1", window._probe_status.text())
+            self.assertIn("Magnitude=1 mm", window._probe_status.text())
+
+            window._probe_quantity.setCurrentIndex(1)
+            window._on_probe_pick(node_pick)
+            self.assertEqual(2, window._probe_table.rowCount())
+            self.assertIn("Von Mises=1 MPa", window._probe_status.text())
+
+            window._probe_entity.setCurrentIndex(1)
+            element_pick = np.mean(np.asarray(mesh.nodes), axis=0)
+            window._probe_quantity.setCurrentIndex(0)
+            window._on_probe_pick(element_pick)
+            self.assertEqual(3, window._probe_table.rowCount())
+            self.assertIn("Magnitude=0.25 mm", window._probe_status.text())
+
+            window._probe_quantity.setCurrentIndex(1)
+            window._on_probe_pick(element_pick)
+            self.assertEqual(4, window._probe_table.rowCount())
+            self.assertIn("xx=2", window._probe_status.text())
+            self.assertIn("Von Mises=2 MPa", window._probe_status.text())
+
+            window._clear_probe_table()
+            self.assertEqual(0, window._probe_table.rowCount())
+            self.assertFalse(window._probe_clear_button.isEnabled())
+            self.assertNotIn("probe-selection-marker", window.plotter.actors)
         finally:
             window.close()
 
@@ -445,6 +643,92 @@ class GuiInteractionTests(unittest.TestCase):
                 window.plotter.actors["point-load-arrow-0"].GetBounds()[4],
                 1.0,
             )
+        finally:
+            window.close()
+
+    def test_load_previews_disappear_when_another_selection_tool_starts(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        window._mesh = mesh
+        window._surface_faces = boundary_faces(mesh)
+        window._surface = surface_polydata(mesh, window._surface_faces)
+        window._selected_pressure_region = select_coplanar_region(mesh, 0)
+        try:
+            window._pressure_value.setValue(2.0)
+            self.assertTrue(
+                any(name.startswith("pressure-preview-arrow") for name in window.plotter.actors)
+            )
+
+            window._toggle_picking("point")
+            self.assertFalse(
+                any(name.startswith("pressure-preview-arrow") for name in window.plotter.actors)
+            )
+
+            window._cancel_picking()
+            window._selected_point_node = 3
+            window._force_components["z"].setValue(-50.0)
+            self.assertIn("point-load-preview-arrow", window.plotter.actors)
+
+            window._toggle_picking("pressure")
+            self.assertNotIn("point-load-preview-arrow", window.plotter.actors)
+        finally:
+            window.close()
+
+    def test_load_preview_hides_when_editor_loses_focus_but_committed_arrows_remain(
+        self,
+    ) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        window._mesh = mesh
+        window._surface_faces = boundary_faces(mesh)
+        window._surface = surface_polydata(mesh, window._surface_faces)
+        region = select_coplanar_region(mesh, 0)
+        window._selected_pressure_region = region
+        try:
+            window._pressure_value.setValue(2.0)
+            window._add_pressure()
+            window._selected_pressure_region = region
+            window._pressure_preview_active = True
+            window._pressure_value.setValue(3.0)
+            self.assertIn("pressure-preview-arrow-0", window.plotter.actors)
+
+            window._on_load_editor_focus_changed(
+                window._pressure_value,
+                window._run_button,
+            )
+
+            self.assertNotIn("pressure-preview-arrow-0", window.plotter.actors)
+            self.assertIn("pressure-arrow-0-0", window.plotter.actors)
+
+            window._active_load_preview = "pressure"
+            window._picking_enabled = True
+            window._active_pick_kind = "pressure"
+            with patch.object(window, "_render_current_model") as render_model:
+                window._on_load_editor_focus_changed(
+                    window._pressure_value,
+                    window._run_button,
+                )
+
+            render_model.assert_not_called()
+            self.assertTrue(window._picking_enabled)
+            self.assertEqual("pressure", window._active_pick_kind)
+            self.assertIsNone(window._active_load_preview)
         finally:
             window.close()
 
