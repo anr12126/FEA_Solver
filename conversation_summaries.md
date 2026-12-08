@@ -292,6 +292,63 @@ the documented numerical analysis command.
 - Reran the analysis with the project virtual environment; the NPZ and stress
   and deformation plots were generated under `outputs/`.
 
+### 2026-12-07 — Engineer 2 desktop FEA workflow updates
+
+**User request**
+
+Continue Engineer 2's work and iteratively improve the desktop FEA workflow:
+editable material presets, dark mode and readable controls, sensible default
+mesh/file-picker behavior, point-force and pressure previews, visible load
+arrows and axes, clean deformation-scale text, explicit result saving, and
+hover feedback while selecting fixed supports.
+
+**AI response / outcome**
+
+- Updated editable Young's modulus and Poisson's ratio when aluminum or steel is
+  selected; manual edits switch material mode to custom.
+- Refined the dark-mode workflow and contrast, preselected `Simple_Beam.STL`,
+  opened the STL picker at the workspace root, and separated pressure, point
+  load, and applied-load controls.
+- Added point-force and signed pressure previews. Pressure arrows follow the
+  outward normal for positive pressure and reverse for negative pressure;
+  arrows are positioned outside the part. Axis labels and the deformation
+  scale label are styled for readability across themes.
+- Kept GUI analysis results in memory until the user clicks **Save results...**;
+  CLI archive behavior remains unchanged.
+- Added fixed-support hover highlighting over the full connected coplanar patch,
+  with a boundary-only picker, cached regions, and observer cleanup on exit or
+  selection cancellation. Documented the interaction in the README.
+- Added GUI regressions for hover-patch highlighting and observer lifecycle.
+  Validation: the GUI test module passes 33 tests; the full suite passes 93
+  tests; `git diff --check` passes. Offscreen Qt/OpenGL warnings were expected.
+- No PR creation or merge result is recorded in this entry.
+
+### 2026-12-07 — FEA GUI and test reorganization
+
+**User request**
+
+Proceed with a targeted code-quality reorganization while preserving existing
+worktree changes and leaving solver, meshing, runner, and CLI module paths
+unchanged.
+
+**AI response / outcome**
+
+- Extracted PyVista geometry, rendering, and boundary picking into
+  `fea/gui_viewer.py`, with `fea/gui.py` retaining the `MainWindow` and `main`
+  entry points. Theme and background-worker responsibilities are separated into
+  `fea/gui_theme.py` and `fea/gui_workers.py`.
+- Added `SurfaceRegionSelector` to prepare boundary faces and adjacency once,
+  reuse the cached structure for planar-patch selections, and preserve
+  `select_coplanar_region()` as a compatibility function.
+- Split GUI coverage into interaction, appearance, viewer, and worker test
+  modules; added a regression that verifies boundary-face extraction is reused.
+- Documented the GUI module boundaries in the README. Existing unrelated
+  worktree modifications and generated files were preserved.
+- Validation: 37 GUI tests, 6 surface-selection tests, and all 94 project tests
+  pass in `.venv`; `git diff --check` passes. Offscreen Qt/OpenGL warnings were
+  expected. Existing PR #10 is already merged; this work is a separate
+  follow-up.
+
 Use this format:
 
 ### YYYY-MM-DD — Short topic

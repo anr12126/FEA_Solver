@@ -18,7 +18,7 @@ from fea import (
     source_unit_scale,
 )
 from fea.plotting import load_result_archive
-from fea.runner import _validate_mesh_size
+from fea.runner import analyze_mesh, save_analysis_output, _validate_mesh_size
 
 
 class RunnerTests(unittest.TestCase):
@@ -184,6 +184,28 @@ class RunnerTests(unittest.TestCase):
                 metadata = json.loads(str(archive["metadata_json"].item()))
             self.assertEqual("custom", metadata["material"]["name"])
             self.assertIsNone(metadata["material"]["density_kg_per_m3"])
+
+    def test_analyze_mesh_keeps_results_in_memory_until_explicit_save(self) -> None:
+        material = LinearElasticMaterial("custom", 70e9, 0.3)
+        conditions = BoundaryConditions(
+            forces=(PointLoad((3,), (1000.0, 0.0, 0.0)),),
+            displacements=(
+                DisplacementConstraint((0, 1, 2), (0.0, 0.0, 0.0)),
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "results.npz"
+            analysis = analyze_mesh(
+                self.source_mesh,
+                "mm",
+                material,
+                conditions,
+            )
+
+            self.assertIsNone(analysis.output_path)
+            self.assertFalse(output_path.exists())
+            self.assertEqual(output_path, save_analysis_output(analysis, output_path))
+            self.assertTrue(output_path.is_file())
 
 
 if __name__ == "__main__":

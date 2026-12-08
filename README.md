@@ -282,18 +282,54 @@ Install the requirements and launch from the repository root:
 ./.venv/bin/python run_gui.py
 ```
 
+`Simple_Beam.STL` is preselected on startup; meshing begins only when you
+choose **Generate preview mesh**. The STL file picker opens at the workspace
+root.
+
+Press **Ctrl+C** in the launching terminal to stop the application. Status and
+error messages in the controls panel can be selected and copied.
+Click **Cancel** while a preview is being generated to stop that mesh operation.
+Numeric entry boxes omit insignificant trailing zeros.
+
 The GUI selects an STL, length unit, and mesh size, then generates a tetrahedral
 preview. Click a triangle to select a connected coplanar patch as a fully fixed
-support. Add signed normal pressure to selected planar patches or X/Y/Z point
-forces at picked mesh nodes. Choose aluminum, steel, or a custom material
+support; while choosing the support, hover to highlight the candidate patch.
+Add signed normal pressure to selected planar patches or X/Y/Z point forces at
+picked mesh nodes. Choose aluminum, steel, or a custom material
 (Young's modulus and Poisson's ratio), then run the linear-static analysis.
+Pressure, point-load, and applied-load controls are in separate sections. A
+signed pressure arrow previews on the selected patch as its magnitude or unit
+changes, and becomes an applied load only when **Add normal pressure** is
+clicked. A point-force arrow also previews its direction at the selected node
+before you add it.
+Preset selection fills Young's modulus and Poisson's ratio; editing either
+property switches the material to custom. Changing modulus units preserves its
+physical value.
+The workspace opens in a dark neumorphic palette with a persistent status bar
+and dedicated 3D viewport. Use the **Light mode** toggle in the header to switch
+the workspace and 3D viewport to the light palette.
+An XYZ orientation triad with theme-contrasting labels is shown in the viewer.
+Point forces and signed pressure loads are drawn as arrows on both the preview
+and deformed meshes; pressure arrows follow the selected patch's outward normal
+for positive values and reverse for negative values.
 
-The solver runs in the background and saves a self-contained `.npz` result
-archive. The viewer displays the deformed tetrahedral mesh colored by displacement
-magnitude; adjust **Display exaggeration** to change the visual displacement
-scale. Positive pressure follows the selected surface's outward normal and
-negative pressure reverses it. Pressure and force values can be entered in the
-displayed unit selectors.
+The solver runs in the background and keeps the result in memory for viewing.
+Nothing is written to disk until you click **Save results...** and choose an
+`.npz` destination. The viewer displays the deformed tetrahedral mesh colored
+by displacement magnitude; adjust **Display exaggeration** to change the visual
+displacement scale. A compact, theme-contrasted viewer label reports the current
+scale.
+Positive pressure follows the selected surface's outward normal and negative
+pressure reverses it. Load arrows are offset outside the local boundary surface
+so inward-pointing arrows end just clear of the part rather than passing through
+it. Pressure and force values can be entered in the displayed unit selectors.
+
+The GUI is organized by responsibility: `fea/gui.py` coordinates the workflow,
+`fea/gui_model.py` translates UI inputs into solver data, `fea/gui_viewer.py`
+owns PyVista geometry and rendering, `fea/gui_theme.py` defines workspace
+palettes, and `fea/gui_workers.py` runs background tasks. The reusable
+`SurfaceRegionSelector` in `fea/surface_selection.py` prepares boundary
+geometry and adjacency once for repeated planar-patch selection.
 
 ## Engineer 3 solver specification
 
