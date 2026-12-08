@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
+from scipy import sparse
+from scipy.sparse import linalg as sparse_linalg
 
 if TYPE_CHECKING:
     from .boundary_conditions import BoundaryConditions
@@ -146,6 +148,48 @@ def assemble_stiffness(
     return stiffness
 
 
+def assemble_sparse_stiffness(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+    youngs_modulus: float,
+    poisson_ratio: float,
+) -> sparse.csr_matrix:
+    """Assemble the global stiffness matrix in compressed sparse row format."""
+
+    node_array, element_array = _validate_mesh(nodes, tetrahedra)
+    youngs_modulus, poisson_ratio = _validate_material(youngs_modulus, poisson_ratio)
+    elasticity = constitutive_matrix(youngs_modulus, poisson_ratio)
+    row_indices: list[int] = []
+    column_indices: list[int] = []
+    values: list[float] = []
+
+    for element in element_array:
+        b_matrix, volume = _element_geometry(node_array[element])
+        element_stiffness = b_matrix.T @ elasticity @ b_matrix * volume
+        dofs = np.array(
+            [[3 * node, 3 * node + 1, 3 * node + 2] for node in element],
+            dtype=np.int64,
+        ).ravel()
+        for row_offset, row_dof in enumerate(dofs):
+            for column_offset, column_dof in enumerate(dofs):
+                row_indices.append(int(row_dof))
+                column_indices.append(int(column_dof))
+                values.append(float(element_stiffness[row_offset, column_offset]))
+
+    stiffness = sparse.coo_matrix(
+        (
+            np.asarray(values, dtype=np.float64),
+            (
+                np.asarray(row_indices, dtype=np.int64),
+                np.asarray(column_indices, dtype=np.int64),
+            ),
+        ),
+        shape=(3 * node_array.shape[0], 3 * node_array.shape[0]),
+    ).tocsr()
+    stiffness.eliminate_zeros()
+    return stiffness
+
+
 def _validate_boundaries(
     n_nodes: int,
     force_vector: np.ndarray,
@@ -201,7 +245,7 @@ def solve_linear_elastic(
         prescribed_displacements,
     )
 
-    stiffness = assemble_stiffness(
+    stiffness = assemble_sparse_stiffness(
         node_array,
         element_array,
         youngs_modulus,
@@ -217,14 +261,20 @@ def solve_linear_elastic(
     displacements = np.zeros(n_dofs, dtype=np.float64)
     displacements[fixed] = prescribed
     try:
-        free_solution = np.linalg.solve(
-            stiffness[np.ix_(free, free)],
-            forces[free] - stiffness[np.ix_(free, fixed)] @ displacements[fixed],
+        free_stiffness = stiffness.tocsr()[free][:, free].tocsc()
+        right_hand_side = (
+            forces[free]
+            - stiffness.tocsr()[free][:, fixed] @ displacements[fixed]
         )
-    except np.linalg.LinAlgError as exc:
+        free_solution = sparse_linalg.splu(free_stiffness).solve(right_hand_side)
+    except RuntimeError as exc:
         raise SingularStiffnessError(
             "the free-DOF stiffness matrix is singular"
         ) from exc
+    if not np.all(np.isfinite(free_solution)):
+        raise SingularStiffnessError(
+            "the free-DOF stiffness matrix is singular"
+        )
     displacements[free] = free_solution
     reaction_forces = (stiffness @ displacements - forces).reshape((-1, 3))
 
@@ -291,10 +341,12 @@ def solve_mesh(
     forces = np.zeros(3 * n_nodes, dtype=np.float64)
 
     for load in boundary_conditions.forces:
-        for node in load.node_ids:
+        unique_nodes = tuple(dict.fromkeys(load.node_ids))
+        share = np.asarray(load.components, dtype=np.float64) / len(unique_nodes)
+        for node in unique_nodes:
             if node < 0 or node >= n_nodes:
                 raise ValueError("force boundary condition references an out-of-range node")
-            forces[3 * node:3 * node + 3] += np.asarray(load.components, dtype=np.float64)
+            forces[3 * node:3 * node + 3] += share
 
     fixed: list[int] = []
     prescribed: list[float] = []

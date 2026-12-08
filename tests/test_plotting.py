@@ -46,6 +46,20 @@ class PlottingTests(unittest.TestCase):
         self.assertGreater(stress_path.stat().st_size, 0)
         self.assertGreater(deformation_path.stat().st_size, 0)
 
+    def test_invalid_archive_node_reference_is_rejected(self) -> None:
+        bad_path = Path(self.directory.name) / "bad.npz"
+        np.savez(
+            bad_path,
+            nodes_m=np.array([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+            tetrahedra=np.array([[0, 0, 1, 2]], dtype=np.int64),
+            displacements=np.zeros((2, 3)),
+            nodal_von_mises=np.array([10.0, 20.0]),
+            metadata_json=np.array("{}", dtype=np.str_),
+        )
+
+        with self.assertRaisesRegex(ValueError, "invalid node ID"):
+            load_result_archive(bad_path)
+
 
 if __name__ == "__main__":
     unittest.main()

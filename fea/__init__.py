@@ -17,6 +17,7 @@ from .meshing import (
 from .solver import (
     SingularStiffnessError,
     SolverResult,
+    assemble_sparse_stiffness,
     assemble_stiffness,
     constitutive_matrix,
     nodal_von_mises,
@@ -41,6 +42,7 @@ __all__ = [
     "SingularStiffnessError",
     "SolverResult",
     "assemble_stiffness",
+    "assemble_sparse_stiffness",
     "constitutive_matrix",
     "generate_mesh",
     "get_material",

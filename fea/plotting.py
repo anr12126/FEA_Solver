@@ -4,10 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-
-import matplotlib
-
-matplotlib.use("Agg")
+import zipfile
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -29,18 +26,19 @@ def load_result_archive(result_path: str | Path) -> dict[str, np.ndarray | str]:
                     + ", ".join(missing)
                 )
 
-            nodes = np.asarray(archive["nodes_m"], dtype=np.float64)
-            tetrahedra = np.asarray(archive["tetrahedra"], dtype=np.int64)
-            displacements = np.asarray(archive["displacements"], dtype=np.float64)
-            stress = np.asarray(archive["nodal_von_mises"], dtype=np.float64)
+            try:
+                nodes = np.asarray(archive["nodes_m"], dtype=np.float64)
+                tetrahedra = np.asarray(archive["tetrahedra"])
+                displacements = np.asarray(archive["displacements"], dtype=np.float64)
+                stress = np.asarray(archive["nodal_von_mises"], dtype=np.float64)
+            except (TypeError, ValueError, OverflowError) as exc:
+                raise ValueError("Result archive contains invalid numeric arrays") from exc
             metadata = (
                 str(archive["metadata_json"].item())
                 if "metadata_json" in archive
                 else ""
             )
-    except (OSError, ValueError) as exc:
-        if isinstance(exc, ValueError):
-            raise
+    except (OSError, EOFError, zipfile.BadZipFile) as exc:
         raise ValueError(f"Could not read result archive {path}: {exc}") from exc
 
     n_nodes = nodes.shape[0] if nodes.ndim == 2 else -1
@@ -48,6 +46,15 @@ def load_result_archive(result_path: str | Path) -> dict[str, np.ndarray | str]:
         raise ValueError("nodes_m must have shape (n_nodes, 3)")
     if tetrahedra.ndim != 2 or tetrahedra.shape[1] != 4:
         raise ValueError("tetrahedra must have shape (n_elements, 4)")
+    if not np.issubdtype(tetrahedra.dtype, np.integer) or np.issubdtype(
+        tetrahedra.dtype, np.bool_
+    ):
+        raise ValueError("tetrahedra must contain integer node IDs")
+    tetrahedra = tetrahedra.astype(np.int64)
+    if np.any(tetrahedra < 0) or np.any(tetrahedra >= n_nodes):
+        raise ValueError("tetrahedra contain an invalid node ID")
+    if np.any([np.unique(element).size != 4 for element in tetrahedra]):
+        raise ValueError("a tetrahedron must contain four distinct node IDs")
     if displacements.shape != (n_nodes, 3):
         raise ValueError("displacements must have shape (n_nodes, 3)")
     if stress.shape != (n_nodes,):

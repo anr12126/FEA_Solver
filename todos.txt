@@ -37,7 +37,7 @@ Engineer 3 — branch: feature/fea-solver-verification
 - [x] Implement SolverResult arrays, element/nodal stresses, volume-weighted nodal averaging, and nodal Von Mises stress. (PR 4)
 - [x] Add tests for kinematics, compatibility, constitutive behavior, and equilibrium. (PR 5)
 - [x] Add the solve_mesh convenience adapter and public exports. (PR 6)
-- [ ] Prepare the solver for practical runs: replace or supplement dense stiffness assembly/solution with a scalable approach, and change `solve_mesh()` so each force entry is divided equally among its unique node IDs (separate entries add). Add focused tests for force distribution and practical mesh memory use.
+- [x] Prepare the solver for practical runs: supplement dense stiffness assembly/solution with SciPy sparse CSR assembly and sparse LU solution, and change `solve_mesh()` so each force entry is divided equally among its unique node IDs (separate entries add). Add focused tests for force distribution and practical mesh memory use.
 - [ ] [Blocked: team decision] Agree on and implement the fifth FEA verification check, with deterministic expected results and a pass tolerance.
 
 ## Shared coordination

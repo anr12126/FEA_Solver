@@ -248,6 +248,11 @@ prescribed-displacement solving, element/nodal stresses, reaction forces,
 nodal Von Mises stress, and `solve_mesh()` for the existing mesh, material, and
 boundary-condition objects.
 
+Solver solves use SciPy sparse CSR stiffness assembly and sparse LU factorization,
+while `assemble_stiffness()` retains the dense NumPy API for compatibility and
+testing. Force entries passed through `solve_mesh()` are split equally among their
+unique node IDs; separate force entries add their contributions.
+
 ## Agreed numerical result format
 
 The planned runner will save a self-contained `.npz` archive containing the
