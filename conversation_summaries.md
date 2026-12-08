@@ -131,6 +131,27 @@ Settle the shared input and result contract for the STL-to-solver workflow.
 
 ## Append future entries below
 
+### 2026-12-07 — Engineer 3 practical sparse solver
+
+**User request**
+
+Prepare the Engineer 3 solver for practical runs, preserve existing coordination,
+and implement the agreed force-distribution semantics.
+
+**AI response / outcome**
+
+- Synced `feature/fea-solver-verification` with the latest `origin/main`.
+- Added SciPy as a project dependency.
+- Added `assemble_sparse_stiffness()` using SciPy sparse CSR storage.
+- Updated `solve_linear_elastic()` to assemble and solve the free-DOF stiffness
+  system with sparse LU factorization while preserving dense `assemble_stiffness()`
+  for compatibility.
+- Updated `solve_mesh()` so each force entry's total vector is divided equally
+  across unique node IDs and separate entries add.
+- Added tests for CSR symmetry, sparse memory scaling, and distributed loads.
+- Marked the Engineer 3 practical-solver task complete in `todos.txt`.
+- Validation: `python -m unittest discover -s tests -v` passes all 27 tests.
+
 ### 2026-12-07 — Engineer 3 solver and verification specification
 
 **User request**
