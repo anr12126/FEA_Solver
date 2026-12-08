@@ -67,10 +67,9 @@ equally among its listed unique node IDs; separate entries add together.
 Displacement components are in meters; an omitted or `null` axis is
 unconstrained. A displacement entry must constrain at least one axis.
 
-The loader rejects repeated node IDs within one force entry. The solver change
-that divides each entry's total vector equally across those IDs is still pending
-in `todos.txt`; until it lands, the current solver adapter applies the full
-force vector to each listed node.
+The loader rejects repeated node IDs within one force entry. `solve_mesh()`
+divides each entry's total vector equally across its unique node IDs; separate
+entries add their contributions.
 
 The public API is:
 
@@ -128,7 +127,7 @@ Expected units are:
 ### Preparing boundary-condition inputs
 
 1. Generate a project mesh JSON using the mesh-generation API or CLI documented
-   below.
+   below, with the same STL and mesh size you plan to use for the numerical run.
 2. Inspect the JSON `nodes` array to find the nodes where loads or displacements
    apply. A node record's `id` is the value to use in `node_ids`; `x`, `y`, and
    `z` give its coordinates. IDs start at zero and are contiguous. For example,
@@ -152,10 +151,8 @@ non-object top-level data, non-list sections, missing force axes, unknown axes,
 invalid or repeated node IDs within a force entry, booleans used as numbers,
 infinite values, and displacement constraints that constrain no axis.
 
-The numerical STL-to-results command is still under development, so these steps
-prepare and load boundary conditions but do not yet run an analysis. The future
-command will require the STL's source unit and mesh size, a built-in material,
-and this JSON file.
+The runner generates the mesh again when it starts the analysis. Keep the STL and
+mesh-size settings the same as when you inspected the node IDs.
 
 Keeping boundary-condition parsing separate from the solver allows a later GUI or
 another file format to create the same dataclass objects before they reach solver
@@ -194,6 +191,8 @@ Engineer 2's tests verify:
 - missing force components
 - repeated node IDs within one force entry
 - repeated IDs across distinct force entries
+- source-unit conversion, runner orchestration, and result archive contents
+- command-line unit and option validation
 - malformed JSON
 
 ## Engineer 1 mesh generation
@@ -222,6 +221,26 @@ python mesh_cli.py Simple_Beam.STL --mesh-size 50
 
 By default, the output is `<STL stem>_mesh.json`. Use `-o` or `--output` to select
 another output path. The complete JSON contract is documented in `MESH_FORMAT.md`.
+
+## Run a numerical analysis
+
+The numerical runner requires the STL source unit, one of the built-in materials,
+and a boundary-condition JSON file. `--mesh-size` uses the selected source unit;
+the runner converts generated coordinates to meters before solving.
+
+```bash
+python run_cli.py Simple_Beam.STL \
+  --unit mm \
+  --mesh-size 50 \
+  --material steel \
+  --boundary-conditions boundary_conditions.json \
+  --output Simple_Beam_results.npz
+```
+
+`--output` is optional; the default is `<STL stem>_results.npz`. The output is a
+self-contained archive with normalized geometry, all `SolverResult` arrays,
+nodal Von Mises stress, and JSON metadata. Use the same STL and mesh-size when
+inspecting mesh node IDs for the boundary-condition file.
 
 ## Plot solver results
 
@@ -259,17 +278,17 @@ unique node IDs; separate force entries add their contributions.
 
 ## Agreed numerical result format
 
-The planned runner will save a self-contained `.npz` archive containing the
-meter-normalized node coordinates (`nodes_m`), tetrahedral connectivity
-(`tetrahedra`), all five `SolverResult` arrays, nodal Von Mises stress, and a
+The runner saves a self-contained `.npz` archive containing `nodes_m`,
+`tetrahedra`, all five `SolverResult` arrays, `nodal_von_mises`, and a
 `metadata_json` scalar. Metadata records the format version, source STL unit and
-conversion scale, material properties, units, and stress component order
-`[xx, yy, zz, xy, yz, zx]`. The writer and runner are not implemented yet; see
-`todos.txt`.
+conversion scale, mesh-size and its unit, material properties, array units, and
+stress component order `[xx, yy, zz, xy, yz, zx]`.
 
 ## Repository status
 
-Engineer 2's implementation is in `main` and is primarily contained in `fea/`,
-`tests/`, `todos.txt`, and `conversation_summaries.md`. Mesh generation, plotting,
-solver implementation, and the final set of five verification checks remain separate
-workstreams assigned to the other engineers.
+Engineer 2's material and boundary-condition foundation is on `main`; the
+numerical runner is implemented on the Engineer 2 feature branch. Mesh generation,
+plotting, and sparse solver support are also implemented. The fifth verification
+check remains blocked on team agreement. A bounded manual run through meshing,
+solving, NPZ writing, and both plots succeeded for `Simple_Beam.STL`; arbitrary
+STL geometries still require separate validation.

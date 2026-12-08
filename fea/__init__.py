@@ -33,6 +33,7 @@ from .plotting import (
     plot_nodal_stress,
     plot_stress,
 )
+from .runner import convert_mesh_to_meters, run_analysis, source_unit_scale
 
 __all__ = [
     "BoundaryConditions",
@@ -47,6 +48,7 @@ __all__ = [
     "assemble_stiffness",
     "assemble_sparse_stiffness",
     "constitutive_matrix",
+    "convert_mesh_to_meters",
     "generate_mesh",
     "get_material",
     "list_materials",
@@ -58,8 +60,10 @@ __all__ = [
     "plot_displacement",
     "plot_nodal_stress",
     "plot_stress",
+    "run_analysis",
     "solve_linear_elastic",
     "solve_mesh",
+    "source_unit_scale",
     "verify_linear_patch_test",
     "write_mesh_file",
 ]

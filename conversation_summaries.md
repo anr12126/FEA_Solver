@@ -245,6 +245,37 @@ Start work according to the Engineer 2 assignment in `ai_engineer_prompts.md`.
 - Validation: `python3 -m unittest discover -s tests -v` passes all 24 tests;
   `git diff --check` passes.
 
+### 2026-12-07 — Engineer 2 numerical runner
+
+**User request**
+
+Complete the remaining Engineer 2 tasks using `ai_engineer_prompts.md`, after
+pulling the latest `origin/main`.
+
+**AI response / outcome**
+
+- Fast-forwarded `feature/materials-boundary-conditions` to current `origin/main`
+  at `02378b7`, which includes Engineer 1's meshing/plotting work and Engineer
+  3's sparse solver and force distribution.
+- Added `fea/runner.py` with explicit `m`/`mm`/`in` conversion, source-unit mesh
+  sizing, material and boundary-condition loading, solver orchestration, nodal
+  Von Mises calculation, and the agreed self-contained NPZ archive/metadata.
+- Added `run_cli.py` with required source-unit, material, and boundary-condition
+  arguments plus optional mesh size and output path; exported runner helpers
+  from `fea`.
+- Added focused runner and CLI tests for conversion, invalid values, orchestration,
+  unchanged meter-valued prescribed displacements, archive shapes/keys/metadata,
+  and plotter compatibility.
+- Updated the README with the command example and refreshed `todos.txt` and
+  `ai_engineer_prompts.md` to reflect current status.
+- Validation: all 41 tests pass; `python3 run_cli.py --help` displays the expected
+  required inputs; `git diff --check` passes.
+- Manual integration: meshed `Simple_Beam.STL` at size 100, ran a constrained
+  steel analysis with millimeter input, wrote the NPZ, and generated stress and
+  deformation plots. The run used 2,841 nodes and 8,023 tetrahedra; repeated
+  meshing reproduced the node numbering.
+- The fifth verification check remains blocked on team agreement.
+
 Use this format:
 
 ### YYYY-MM-DD — Short topic

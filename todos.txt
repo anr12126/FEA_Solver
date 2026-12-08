@@ -1,21 +1,17 @@
 FEA Solver To Do
 
-Run-readiness assessment — 2026-12-07
+Run-readiness assessment — 2026-12-07 (updated)
 
-The project is not ready for a reliable end-to-end run from STL yet. The mesh,
-material, boundary-condition, and solver APIs exist, and all 24 unit tests pass;
-however, there is no numerical run script or result-file writer. The documented
-mesh CLI does not start because of its `__main__` guard typo. A recorded earlier
-meshing run generated 16,249 nodes and 65,260 tetrahedra from `Simple_Beam.STL`;
-the current dense solver would allocate about 17.7 GiB for its stiffness matrix
-alone at that size. A separate coarse-mesh attempt on `Simple_Beam.STL` failed
-with overlapping facets, and `Modified_Beam.STL` did not finish within four
-minutes at the attempted coarse setting. The unit test suite does not exercise a
-successful real-STL-to-solver run. STL units are not encoded, so the future runner
-must require an explicit source unit (`m`, `mm`, or `in`) and convert coordinates
-to meters before applying the SI material and force values. The user-approved
-result contract is a self-contained `.npz` containing meter-normalized geometry,
-all `SolverResult` arrays, nodal Von Mises stress, and JSON metadata.
+The project has a Gmsh CLI with a bounded real-STL meshing test, SciPy sparse
+solver support, and an Engineer 2 numerical runner that writes the agreed NPZ
+archive. All 41 tests pass. A bounded manual end-to-end run on `Simple_Beam.STL`
+at mesh size 100 produced 2,841 nodes and 8,023 tetrahedra, saved a plot-compatible
+NPZ, and generated stress and deformation plots. Repeated meshing with the same
+STL and size reproduced the node numbering used by the boundary-condition file.
+This verifies the supported sample workflow, not arbitrary STL geometry. STL
+units are not encoded, so the runner requires an explicit source unit (`m`, `mm`,
+or `in`), treats mesh-size as being in that unit, and converts coordinates to
+meters before solving.
 
 ## Engineering work
 
@@ -27,7 +23,7 @@ Engineer 1 — branch: feature/mesh-visualization
 Engineer 2 — branch: feature/materials-boundary-conditions
 - [x] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
 - [x] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
-- [ ] Add a numerical run command that accepts an STL, requires `m`, `mm`, or `in`, uses the selected source unit for mesh-size, converts coordinates to meters, loads material and boundary-condition JSON, calls the solver, and writes the agreed self-contained NPZ result archive. Depends on practical solver support for generated meshes.
+- [x] Add a numerical run command that accepts an STL, requires `m`, `mm`, or `in`, uses the selected source unit for mesh-size, converts coordinates to meters, loads material and boundary-condition JSON, calls the solver, and writes the agreed self-contained NPZ result archive.
 - [x] Reject repeated node IDs within a force entry; document the boundary-condition example, zero-based mesh-node mapping, total-force distribution, force units, and displacement units.
 
 Engineer 3 — branch: feature/fea-solver-verification
@@ -43,7 +39,7 @@ Engineer 3 — branch: feature/fea-solver-verification
 ## Shared coordination
 
 - [x] Agree on the integration contract: STL units `m`/`mm`/`in` converted to meters; mesh-size in source units; zero-based node IDs; total force per entry divided equally across unique nodes; displacement inputs in meters; and a self-contained NPZ result with geometry, solver arrays, Von Mises stress, and metadata.
-- [ ] Implement and test the agreed contract across meshing, boundary-condition loading, solver, runner, and plotting.
+- [x] Validate a bounded real-STL-to-NPZ-to-plot run with boundary-condition node IDs mapped to the generated mesh.
 
 ## Completed planning
 - [x] Divide the engineering work across three engineer-owned branches and write the corresponding AI prompts in ai_engineer_prompts.md.

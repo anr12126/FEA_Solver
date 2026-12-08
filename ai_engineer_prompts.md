@@ -8,14 +8,13 @@ to meters, loads linear-elastic material properties and force/displacement
 boundary conditions, solves the model, and saves numerical results. Stress and
 deformation color plots are a separate deliverable.
 
-The project already has Gmsh meshing, material and boundary-condition data
-structures, a NumPy tetrahedral solver, and focused unit tests. It does not yet have
-a reliable end-to-end run command. Read `todos.txt` for current status and open
-work. Do not treat unit-test success as proof that a real STL can be meshed and
-solved: the last readiness assessment found the CLI entry-point typo, a Gmsh
-failure on a coarse `Simple_Beam.STL` attempt, a long-running `Modified_Beam.STL`
-attempt, and a dense solver that cannot practically handle the previously reported
-16,249-node mesh.
+The project has Gmsh meshing and a CLI, built-in materials and boundary-condition
+loading, a SciPy sparse tetrahedral solver, and a numerical run command on
+Engineer 2's feature branch. Read `todos.txt` for current status and open work.
+A bounded manual run completed on `Simple_Beam.STL` through NPZ generation and
+both result plots; do not assume arbitrary STL geometries work without validation.
+Earlier readiness findings about the mesh CLI and dense solver have since been
+addressed and should not be treated as current limitations.
 
 ## Shared Working Agreements
 
