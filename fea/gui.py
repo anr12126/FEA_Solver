@@ -13,7 +13,7 @@ os.environ.setdefault("QT_API", "pyside6")
 
 import numpy as np
 import pyvista as pv
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from pyvistaqt import QtInteractor
 
 from .gui_model import (
@@ -60,6 +60,14 @@ class _TrimmedDoubleSpinBox(QtWidgets.QDoubleSpinBox):
         if decimal_point in text:
             text = text.rstrip("0").rstrip(decimal_point)
         return text
+
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        event.ignore()
+
+
+class _PanelComboBox(QtWidgets.QComboBox):
+    def wheelEvent(self, event: QtGui.QWheelEvent) -> None:
+        event.ignore()
 
 
 class MainWindow(QtWidgets.QMainWindow):
@@ -198,7 +206,7 @@ class MainWindow(QtWidgets.QMainWindow):
         file_layout.addWidget(self._stl_path, 0, 0)
         file_layout.addWidget(self._browse_button, 0, 1)
 
-        self._unit = QtWidgets.QComboBox()
+        self._unit = _PanelComboBox()
         self._unit.addItems(("mm", "m", "in"))
         self._mesh_size = _TrimmedDoubleSpinBox()
         self._mesh_size.setRange(0.000001, 1_000_000_000.0)
@@ -224,13 +232,13 @@ class MainWindow(QtWidgets.QMainWindow):
 
         material_group = QtWidgets.QGroupBox("Material")
         material_layout = QtWidgets.QFormLayout(material_group)
-        self._material = QtWidgets.QComboBox()
+        self._material = _PanelComboBox()
         self._material.addItems(("aluminum", "steel", "custom"))
         self._youngs_modulus = _TrimmedDoubleSpinBox()
         self._youngs_modulus.setRange(0.000001, 1_000_000_000_000_000.0)
         self._youngs_modulus.setDecimals(6)
         self._youngs_modulus.setValue(200.0)
-        self._modulus_unit = QtWidgets.QComboBox()
+        self._modulus_unit = _PanelComboBox()
         self._modulus_unit.addItems(("GPa", "MPa", "Pa", "psi", "ksi"))
         self._modulus_unit.setSizePolicy(
             QtWidgets.QSizePolicy.Policy.Minimum,
@@ -308,7 +316,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._pressure_selection_status.setWordWrap(True)
         pressure_direction_row = QtWidgets.QHBoxLayout()
         pressure_direction_label = QtWidgets.QLabel("Direction:")
-        self._pressure_direction = QtWidgets.QComboBox()
+        self._pressure_direction = _PanelComboBox()
         self._pressure_direction.addItem("Normal to surface", "normal")
         self._pressure_direction.addItem("X axis", "x")
         self._pressure_direction.addItem("Y axis", "y")
@@ -319,7 +327,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._pressure_value = _TrimmedDoubleSpinBox()
         self._pressure_value.setRange(-1e15, 1e15)
         self._pressure_value.setDecimals(6)
-        self._pressure_unit = QtWidgets.QComboBox()
+        self._pressure_unit = _PanelComboBox()
         self._pressure_unit.addItems(("MPa", "kPa", "Pa", "psi"))
         pressure_row.addWidget(self._pressure_value, stretch=1)
         pressure_row.addWidget(self._pressure_unit)
@@ -358,7 +366,7 @@ class MainWindow(QtWidgets.QMainWindow):
             component.setDecimals(6)
             self._force_components[axis.lower()] = component
             force_form.addRow(f"{axis} force:", component)
-        self._force_unit = QtWidgets.QComboBox()
+        self._force_unit = _PanelComboBox()
         self._force_unit.addItems(("N", "kN", "lbf"))
         force_form.addRow("Force unit:", self._force_unit)
         point_action_row = QtWidgets.QHBoxLayout()
@@ -399,7 +407,7 @@ class MainWindow(QtWidgets.QMainWindow):
 
         deformation_group = QtWidgets.QGroupBox("Results")
         deformation_layout = QtWidgets.QFormLayout(deformation_group)
-        self._result_field = QtWidgets.QComboBox()
+        self._result_field = _PanelComboBox()
         self._result_field.addItem("Displacement (m)", "displacement")
         self._result_field.addItem("Von Mises stress (MPa)", "stress")
         self._result_field.addItem("Shear force (N)", "shear_force")

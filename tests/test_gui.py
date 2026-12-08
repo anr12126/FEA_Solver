@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import numpy as np
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 
 from fea.gui import MainWindow, main
 from fea.gui_viewer import _pressure_arrow, surface_polydata
@@ -46,6 +46,40 @@ class GuiInteractionTests(unittest.TestCase):
             self.assertTrue(
                 flags & QtCore.Qt.TextInteractionFlag.TextSelectableByKeyboard
             )
+        finally:
+            window.close()
+
+    def test_wheel_over_input_controls_does_not_change_their_values(self) -> None:
+        window = MainWindow()
+        try:
+            wheel = QtGui.QWheelEvent(
+                QtCore.QPointF(),
+                QtCore.QPointF(),
+                QtCore.QPoint(),
+                QtCore.QPoint(0, 120),
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            window._mesh_size.wheelEvent(wheel)
+            self.assertFalse(wheel.isAccepted())
+            self.assertEqual(100.0, window._mesh_size.value())
+
+            wheel = QtGui.QWheelEvent(
+                QtCore.QPointF(),
+                QtCore.QPointF(),
+                QtCore.QPoint(),
+                QtCore.QPoint(0, 120),
+                QtCore.Qt.MouseButton.NoButton,
+                QtCore.Qt.KeyboardModifier.NoModifier,
+                QtCore.Qt.ScrollPhase.ScrollUpdate,
+                False,
+            )
+            selected_unit = window._unit.currentText()
+            window._unit.wheelEvent(wheel)
+            self.assertFalse(wheel.isAccepted())
+            self.assertEqual(selected_unit, window._unit.currentText())
         finally:
             window.close()
 
