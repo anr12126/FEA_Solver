@@ -669,6 +669,24 @@ For the distributed load, add an option to make it normal to the surface or alon
 - Added unit tests in `tests/test_surface_selection.py`, `tests/test_gui_model.py`, and `tests/test_gui.py`, and updated `README.md`.
 - Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 120 tests; `git diff --check` passes.
 
+### 2026-12-08 — Improve GUI interaction and add model inspection tools
+
+**User request**
+
+Use the interview process to clarify the GUI updates, implement them on a `gui_updates` branch, create and review a pull request, merge it into `main`, and launch the application locally.
+
+**AI response / outcome**
+
+- Created branch `gui_updates` and committed the work in `383938b` and `1661281`.
+- Routed mouse-wheel events over sidebar inputs to the sidebar scroll area without changing input values.
+- Added a two-node measurement tool with distance reported in the selected STL length unit.
+- Added Node/Element probes for displacement and stress, unit-aware readouts, and a clearable comparison table.
+- Scoped transient load-arrow previews to the active editor/tool while preserving committed arrows and active picks.
+- Updated `fea/gui.py`, `fea/gui_viewer.py`, `tests/test_gui.py`, and `README.md`; solver calculations and results data flow were unchanged.
+- Created and reviewed PR #12, then merged it into `main` as `ee48f9e`. GitHub reported no configured checks.
+- Validation: 124 of 125 tests passed. `test_sidebar_controls_fit_text_including_fixture_edit` failed with a 96 px combo box against a 99 px minimum; the same failure was reproduced on baseline `main`. `git diff --check` passed.
+- Fast-forwarded local `main` to `origin/main` and launched `.\.venv\Scripts\python.exe run_gui.py`; the “FEA Solver | Analysis Workbench” window was confirmed responsive.
+
 ### YYYY-MM-DD — Short topic
 
 **User request**
