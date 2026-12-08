@@ -223,6 +223,18 @@ python mesh_cli.py Simple_Beam.STL --mesh-size 50
 By default, the output is `<STL stem>_mesh.json`. Use `-o` or `--output` to select
 another output path. The complete JSON contract is documented in `MESH_FORMAT.md`.
 
+## Plot solver results
+
+Plot color fields from a self-contained result `.npz` archive:
+
+```bash
+python plot_results.py result.npz --output-directory plots
+```
+
+This writes `result_stress.png` and `result_deformation.png`. The plotter reads
+`nodes_m`, `tetrahedra`, `displacements`, and `nodal_von_mises`; it does not
+re-run or recalculate the solver.
+
 ## Engineer 3 solver specification
 
 The NumPy-based solver and verification contract is documented in

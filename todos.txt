@@ -21,8 +21,8 @@ all `SolverResult` arrays, nodal Von Mises stress, and JSON metadata.
 
 Engineer 1 — branch: feature/mesh-visualization
 - [x] Implement the core Gmsh tetrahedral mesher and JSON mesh read/write API.
-- [ ] Make the meshing workflow reliable on real STL inputs: fix the CLI entry-point guard, handle Gmsh failures clearly, and add a bounded integration test that successfully meshes a supported STL.
-- [ ] Plot stress and deformation as color plots using the agreed solver-result format.
+- [x] Make the meshing workflow reliable on real STL inputs: fix the CLI entry-point guard, handle Gmsh failures clearly, and add a bounded integration test that successfully meshes a supported STL.
+- [x] Plot stress and deformation as color plots using the agreed solver-result format.
 
 Engineer 2 — branch: feature/materials-boundary-conditions
 - [x] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
