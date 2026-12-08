@@ -28,7 +28,7 @@ independently:
 | `name` | Material name | Text |
 | `youngs_modulus` | Stiffness of the material | Pascals (Pa) |
 | `poisson_ratio` | Ratio of transverse to axial strain | Dimensionless |
-| `density` | Mass per unit volume | kg/m³ |
+| `density` | Optional mass per unit volume | kg/m³ |
 
 Two built-in materials are currently available:
 
@@ -47,9 +47,12 @@ steel = get_material(" Steel ")
 print(steel.youngs_modulus)  # 200e9
 ```
 
-Creating a material with an empty name, a non-positive Young's modulus or density,
-or a Poisson's ratio outside `(-1, 0.5)` raises `ValueError`. Unknown material names
-also raise `ValueError` and include the available material names in the message.
+Creating a material with an empty name, a non-finite or non-positive Young's
+modulus or density, or a Poisson's ratio outside `(-1, 0.5)` raises `ValueError`.
+Unknown material names also raise `ValueError` and include the available material
+names in the message.
+Custom materials may omit density for the current static solver, which only uses
+Young's modulus and Poisson's ratio.
 
 ### Boundary conditions
 
