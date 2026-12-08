@@ -3,7 +3,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from fea.meshing import Mesh, generate_mesh, load_mesh_file, write_mesh_file
+from fea.meshing import (
+    Mesh,
+    MeshGenerationError,
+    generate_mesh,
+    load_mesh_file,
+    write_mesh_file,
+)
 
 
 class MeshingTests(unittest.TestCase):
@@ -37,6 +43,26 @@ class MeshingTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "invalid node ID"):
                 load_mesh_file(path)
+
+    def test_supported_real_stl_mesh_is_bounded(self) -> None:
+        stl_path = Path(__file__).resolve().parents[1] / "Simple_Beam.STL"
+        mesh = generate_mesh(stl_path, mesh_size=100)
+
+        self.assertGreater(len(mesh.nodes), 0)
+        self.assertGreater(len(mesh.tetrahedra), 0)
+        self.assertLess(len(mesh.nodes), 10_000)
+        self.assertLess(len(mesh.tetrahedra), 20_000)
+
+    def test_invalid_stl_geometry_returns_clear_error(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            invalid_path = Path(directory) / "invalid.STL"
+            invalid_path.write_text("this is not an STL file", encoding="ascii")
+
+            with self.assertRaisesRegex(
+                MeshGenerationError,
+                r"(STL|Gmsh|geometry|surface|mesh)",
+            ):
+                generate_mesh(invalid_path, mesh_size=100)
 
 
 if __name__ == "__main__":

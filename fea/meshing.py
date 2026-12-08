@@ -39,9 +39,13 @@ def generate_mesh(stl_path: str | Path, mesh_size: float | None = None) -> Mesh:
     if not source.is_file():
         raise MeshGenerationError(f"STL file not found: {source}")
 
-    gmsh.initialize()
-    gmsh.option.setNumber("General.Terminal", 0)
     try:
+        gmsh.initialize()
+    except (RuntimeError, OSError) as exc:
+        raise MeshGenerationError(f"Could not initialize Gmsh: {exc}") from exc
+
+    try:
+        gmsh.option.setNumber("General.Terminal", 0)
         gmsh.option.setNumber("Mesh.Algorithm3D", 1)
         if mesh_size is not None:
             if mesh_size <= 0:
@@ -72,7 +76,7 @@ def generate_mesh(stl_path: str | Path, mesh_size: float | None = None) -> Mesh:
         node_tags, node_coordinates, _ = gmsh.model.mesh.getNodes()
         element_types, element_tags, element_node_tags = gmsh.model.mesh.getElements(3)
 
-        if not node_tags or not element_types:
+        if len(node_tags) == 0 or len(element_types) == 0:
             raise MeshGenerationError("Gmsh did not generate a volume mesh")
 
         tag_to_id = {int(tag): index for index, tag in enumerate(node_tags)}
