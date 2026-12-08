@@ -328,25 +328,27 @@ Verify force and reaction balance:
 
 ### 5. Fifth check
 
-**Unresolved team decision.** The fifth check has not been identified in the
-current project notes. Engineer 3 shall not select or silently add it alone.
+**Team decision: linear patch test.**
 
-The team must agree to one of the following classes or provide another
-well-defined check before implementation is finalized:
+The Engineers 1, 2, and 3 representatives agreed on an affine-displacement
+patch test because it provides a deterministic analytical expected result and
+validates tetrahedral geometry, strain-displacement assembly, constitutive
+stress calculation, prescribed nodal displacement handling, and nodal stress
+averaging in the sparse solve path.
 
-- patch-test convergence;
-- mesh or refinement convergence;
-- a known analytic beam or cantilever solution;
-- energy/conservation balance;
-- unit-consistency and dimensional validation;
-- an agreed deflection/stress benchmark.
+The implementation shall expose `verify_linear_patch_test()`. Given a tetrahedral
+mesh, material properties, a `3 x 3` affine displacement gradient, and an optional
+`3`-component displacement offset:
 
-Acceptance criterion: the selected check must have a deterministic input,
-analytical or independently computed expected result, explicit pass tolerance,
-and focused test in `tests/test_solver.py`.
+- calculate the analytical displacement as `u = nodes @ gradient.T + offset`;
+- prescribe every nodal displacement;
+- solve with zero external force;
+- compare element strains against the engineering-strain form of the gradient;
+- compare element stresses and nodal stresses against `D @ expected_strain`;
+- return the pass/failure result and maximum element-strain, element-stress, and
+  nodal-stress errors.
 
-Until the team decision exists, verification tests may cover checks 1-4 and omit
-the fifth check from the implementation's verification list.
+The default pass tolerances are `rtol=1e-10` and `atol=1e-10`.
 
 ## Validation and error handling
 

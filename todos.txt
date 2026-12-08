@@ -38,7 +38,7 @@ Engineer 3 — branch: feature/fea-solver-verification
 - [x] Add tests for kinematics, compatibility, constitutive behavior, and equilibrium. (PR 5)
 - [x] Add the solve_mesh convenience adapter and public exports. (PR 6)
 - [x] Prepare the solver for practical runs: supplement dense stiffness assembly/solution with SciPy sparse CSR assembly and sparse LU solution, and change `solve_mesh()` so each force entry is divided equally among its unique node IDs (separate entries add). Add focused tests for force distribution and practical mesh memory use.
-- [ ] [Blocked: team decision] Agree on and implement the fifth FEA verification check, with deterministic expected results and a pass tolerance.
+- [x] Implement the fifth FEA verification check: a linear affine-displacement patch test with analytical strain/stress expectations and `1e-10` relative/absolute tolerances.
 
 ## Shared coordination
 
