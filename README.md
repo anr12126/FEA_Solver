@@ -7,12 +7,13 @@ objects. The implementation is being developed across three engineer-owned areas
 - material and boundary-condition inputs
 - solver implementation and verification
 
-This README documents the work completed by **Engineer 2**.
+This README documents the work completed by **Engineer 2** and the desktop FEA
+workflow.
 
 ## Engineer 2 implementation
 
-Engineer 2 owns material selection and file-based boundary conditions. The code is
-separated into two modules so that future solver and GUI code can use each part
+Engineer 2 owns material selection and file-based boundary conditions. The code
+is separated into two modules so that solver, CLI, and GUI code can use each part
 independently:
 
 - `fea/materials.py` — linear-elastic material definitions
@@ -154,10 +155,10 @@ non-object top-level data, non-list sections, missing force axes, unknown axes,
 invalid or repeated node IDs within a force entry, booleans used as numbers,
 infinite values, and displacement constraints that constrain no axis.
 
-The runner generates the mesh again when it starts the analysis. Keep the STL and
-mesh-size settings the same as when you inspected the node IDs.
+The CLI runner generates the mesh when it starts the analysis. The desktop GUI
+instead reuses the already previewed mesh for its analysis.
 
-Keeping boundary-condition parsing separate from the solver allows a later GUI or
+Keeping boundary-condition parsing separate from the solver allows the GUI or
 another file format to create the same dataclass objects before they reach solver
 code.
 
@@ -202,7 +203,8 @@ Engineer 2's tests verify:
 
 Engineer 1 owns STL meshing and mesh-file output. The implementation keeps Gmsh
 logic in `fea/meshing.py`, while `mesh_cli.py` provides the command-line interface.
-A GUI can call `generate_mesh()`, `write_mesh_file()`, and `load_mesh_file()` later.
+The desktop GUI calls `generate_mesh()` to preview the STL, then passes that
+existing mesh to `run_mesh_analysis()` so analysis does not remesh the model.
 
 Install the mesh dependency:
 
@@ -280,10 +282,18 @@ Install the requirements and launch from the repository root:
 ./.venv/bin/python run_gui.py
 ```
 
-The initial GUI slice selects an STL, sets its length unit and mesh size,
-generates a tetrahedral preview, and highlights a connected coplanar surface
-patch for a fully fixed support. Analysis inputs and deformed-result viewing
-are being added in subsequent slices.
+The GUI selects an STL, length unit, and mesh size, then generates a tetrahedral
+preview. Click a triangle to select a connected coplanar patch as a fully fixed
+support. Add signed normal pressure to selected planar patches or X/Y/Z point
+forces at picked mesh nodes. Choose aluminum, steel, or a custom material
+(Young's modulus and Poisson's ratio), then run the linear-static analysis.
+
+The solver runs in the background and saves a self-contained `.npz` result
+archive. The viewer displays the deformed tetrahedral mesh colored by displacement
+magnitude; adjust **Display exaggeration** to change the visual displacement
+scale. Positive pressure follows the selected surface's outward normal and
+negative pressure reverses it. Pressure and force values can be entered in the
+displayed unit selectors.
 
 ## Engineer 3 solver specification
 
