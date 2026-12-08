@@ -1,0 +1,103 @@
+import unittest
+
+from fea.meshing import Mesh
+from fea.surface_selection import boundary_faces, select_coplanar_region
+
+
+class SurfaceSelectionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (1.0, 1.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.5, 0.5, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 4), (0, 2, 3, 4)),
+        )
+
+    def test_extracts_only_outward_boundary_faces(self) -> None:
+        faces = boundary_faces(self.mesh)
+        center = tuple(
+            sum(node[axis] for node in self.mesh.nodes) / len(self.mesh.nodes)
+            for axis in range(3)
+        )
+
+        self.assertEqual(6, len(faces))
+        for face in faces:
+            a, b, c = (self.mesh.nodes[node_id] for node_id in face)
+            normal = (
+                (b[1] - a[1]) * (c[2] - a[2])
+                - (b[2] - a[2]) * (c[1] - a[1]),
+                (b[2] - a[2]) * (c[0] - a[0])
+                - (b[0] - a[0]) * (c[2] - a[2]),
+                (b[0] - a[0]) * (c[1] - a[1])
+                - (b[1] - a[1]) * (c[0] - a[0]),
+            )
+            midpoint = tuple(
+                sum(self.mesh.nodes[node][axis] for node in face) / 3
+                for axis in range(3)
+            )
+            toward_outside = tuple(
+                midpoint[axis] - center[axis] for axis in range(3)
+            )
+            self.assertGreater(sum(a * b for a, b in zip(normal, toward_outside)), 0.0)
+
+    def test_groups_connected_coplanar_triangles_and_computes_area(self) -> None:
+        faces = boundary_faces(self.mesh)
+        seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(self.mesh.nodes[node_id][2] == 0.0 for node_id in face)
+        )
+
+        region = select_coplanar_region(self.mesh, seed)
+
+        self.assertEqual(2, len(region.cell_ids))
+        self.assertEqual((0, 1, 2, 3), region.node_ids)
+        self.assertAlmostEqual(1.0, region.area)
+        self.assertAlmostEqual(-1.0, region.normal[2])
+
+    def test_does_not_group_disconnected_coplanar_surfaces(self) -> None:
+        shifted_nodes = tuple(
+            (x + 3.0, y, z) for x, y, z in self.mesh.nodes
+        )
+        disconnected_mesh = Mesh(
+            nodes=self.mesh.nodes + shifted_nodes,
+            tetrahedra=self.mesh.tetrahedra
+            + tuple(
+                tuple(node_id + len(self.mesh.nodes) for node_id in tetrahedron)
+                for tetrahedron in self.mesh.tetrahedra
+            ),
+        )
+        faces = boundary_faces(disconnected_mesh)
+        seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(disconnected_mesh.nodes[node_id][2] == 0.0 for node_id in face)
+            and all(disconnected_mesh.nodes[node_id][0] < 2.0 for node_id in face)
+        )
+
+        region = select_coplanar_region(disconnected_mesh, seed)
+
+        self.assertEqual(2, len(region.cell_ids))
+        self.assertTrue(all(node_id < len(self.mesh.nodes) for node_id in region.node_ids))
+
+    def test_rejects_invalid_seed_and_mesh_references(self) -> None:
+        with self.assertRaisesRegex(ValueError, "outside"):
+            select_coplanar_region(self.mesh, 99)
+
+        with self.assertRaisesRegex(ValueError, "tolerances"):
+            select_coplanar_region(self.mesh, 0, normal_tolerance=1.0)
+
+        invalid = Mesh(
+            nodes=self.mesh.nodes,
+            tetrahedra=((0, 1, 2, 10),),
+        )
+        with self.assertRaisesRegex(ValueError, "out-of-range"):
+            boundary_faces(invalid)
+
+
+if __name__ == "__main__":
+    unittest.main()
