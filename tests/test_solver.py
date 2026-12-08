@@ -11,6 +11,7 @@ from fea.boundary_conditions import (
 from fea.materials import get_material
 from fea.meshing import Mesh
 from fea.solver import (
+    PatchTestResult,
     SingularStiffnessError,
     assemble_sparse_stiffness,
     assemble_stiffness,
@@ -18,6 +19,7 @@ from fea.solver import (
     nodal_von_mises,
     solve_linear_elastic,
     solve_mesh,
+    verify_linear_patch_test,
 )
 
 
@@ -163,6 +165,57 @@ class SolverTests(unittest.TestCase):
     def test_von_mises_uniaxial_stress(self) -> None:
         stress = np.array([[100.0, 0.0, 0.0, 0.0, 0.0, 0.0]], dtype=np.float64)
         self.assertTrue(np.allclose(nodal_von_mises(stress), [100.0]))
+
+    def test_linear_patch_test_has_expected_affine_strain_and_stress(self) -> None:
+        nodes = np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
+                [1.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 1.0],
+                [1.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        tetrahedra = np.array(
+            [
+                [0, 1, 3, 4],
+                [1, 2, 3, 6],
+                [1, 4, 5, 6],
+                [3, 4, 6, 7],
+                [1, 3, 4, 6],
+            ],
+            dtype=np.int64,
+        )
+        gradient = np.array(
+            [
+                [0.002, 0.001, 0.0],
+                [0.0005, -0.001, 0.00025],
+                [0.0, 0.00075, 0.0015],
+            ],
+            dtype=np.float64,
+        )
+        offset = np.array([0.001, -0.002, 0.003], dtype=np.float64)
+
+        result = verify_linear_patch_test(
+            nodes,
+            tetrahedra,
+            1000.0,
+            0.25,
+            gradient,
+            offset,
+            rtol=1e-10,
+            atol=1e-10,
+        )
+
+        self.assertIsInstance(result, PatchTestResult)
+        self.assertTrue(result.passed)
+        self.assertLess(result.max_element_strain_error, 1e-10)
+        self.assertLess(result.max_element_stress_error, 1e-8)
+        self.assertLess(result.max_nodal_stress_error, 1e-8)
 
     def test_solve_mesh_adapter(self) -> None:
         mesh = Mesh(

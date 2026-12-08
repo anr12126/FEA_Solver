@@ -152,6 +152,23 @@ and implement the agreed force-distribution semantics.
 - Marked the Engineer 3 practical-solver task complete in `todos.txt`.
 - Validation: `python -m unittest discover -s tests -v` passes all 27 tests.
 
+### 2026-12-07 — Fifth FEA verification check decision
+
+**User request**
+
+As a team, decide the fifth verification check and implement it.
+
+**AI response / outcome**
+
+- Collected representative Engineer 1, Engineer 2, and Engineer 3 recommendations.
+- Selected a linear affine-displacement patch test as the fifth check.
+- Added `PatchTestResult` and `verify_linear_patch_test()` to the solver API.
+- The check prescribes an affine displacement field, compares element strains
+  and stresses with analytical expectations, and reports nodal-stress errors.
+- Default pass tolerances are `rtol=1e-10` and `atol=1e-10`.
+- Updated the specification, README, and `todos.txt`.
+- Added a focused multi-tetrahedron unit test.
+
 ### 2026-12-07 — Engineer 3 solver and verification specification
 
 **User request**

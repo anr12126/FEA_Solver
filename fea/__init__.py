@@ -16,6 +16,7 @@ from .meshing import (
 )
 from .solver import (
     SingularStiffnessError,
+    PatchTestResult,
     SolverResult,
     assemble_sparse_stiffness,
     assemble_stiffness,
@@ -23,6 +24,7 @@ from .solver import (
     nodal_von_mises,
     solve_linear_elastic,
     solve_mesh,
+    verify_linear_patch_test,
 )
 from .plotting import (
     load_result_archive,
@@ -40,6 +42,7 @@ __all__ = [
     "Mesh",
     "MeshGenerationError",
     "PointLoad",
+    "PatchTestResult",
     "SingularStiffnessError",
     "SolverResult",
     "assemble_stiffness",
@@ -61,5 +64,6 @@ __all__ = [
     "solve_linear_elastic",
     "solve_mesh",
     "source_unit_scale",
+    "verify_linear_patch_test",
     "write_mesh_file",
 ]
