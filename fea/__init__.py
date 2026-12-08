@@ -23,6 +23,13 @@ from .solver import (
     solve_linear_elastic,
     solve_mesh,
 )
+from .plotting import (
+    load_result_archive,
+    plot_deformation,
+    plot_displacement,
+    plot_nodal_stress,
+    plot_stress,
+)
 
 __all__ = [
     "BoundaryConditions",
@@ -40,7 +47,12 @@ __all__ = [
     "list_materials",
     "load_boundary_conditions",
     "load_mesh_file",
+    "load_result_archive",
     "nodal_von_mises",
+    "plot_deformation",
+    "plot_displacement",
+    "plot_nodal_stress",
+    "plot_stress",
     "solve_linear_elastic",
     "solve_mesh",
     "write_mesh_file",
