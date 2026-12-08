@@ -1,0 +1,22 @@
+{
+  "forces": [
+    {
+      "node_ids": [123],
+      "components": {
+        "x": 1.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    }
+  ],
+  "displacements": [
+    {
+      "node_ids": [0, 1650, 12],
+      "components": {
+        "x": 0.0,
+        "y": 0.0,
+        "z": 0.0
+      }
+    }
+  ]
+}

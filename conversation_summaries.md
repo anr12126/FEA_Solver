@@ -276,6 +276,22 @@ pulling the latest `origin/main`.
   meshing reproduced the node numbering.
 - The fifth verification check remains blocked on team agreement.
 
+### 2026-12-07 — Simple Beam smoke-test input
+
+**User request**
+
+Resolve the missing root-level boundary-condition file encountered when running
+the documented numerical analysis command.
+
+**AI response / outcome**
+
+- Added `examples/simple_beam_smoke_boundary_conditions.json` for the
+  `Simple_Beam.STL` mesh at size 100 and updated the README command to use it.
+- Documented that its arbitrary load and supports are only for pipeline testing,
+  not a validated engineering setup.
+- Reran the analysis with the project virtual environment; the NPZ and stress
+  and deformation plots were generated under `outputs/`.
+
 Use this format:
 
 ### YYYY-MM-DD — Short topic

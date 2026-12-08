@@ -12,6 +12,9 @@ This verifies the supported sample workflow, not arbitrary STL geometry. STL
 units are not encoded, so the runner requires an explicit source unit (`m`, `mm`,
 or `in`), treats mesh-size as being in that unit, and converts coordinates to
 meters before solving.
+To reproduce the smoke test, use
+`examples/simple_beam_smoke_boundary_conditions.json` with `--mesh-size 100`;
+its arbitrary constraints are not validated engineering boundary conditions.
 
 ## Engineering work
 

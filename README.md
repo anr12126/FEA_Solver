@@ -231,16 +231,31 @@ the runner converts generated coordinates to meters before solving.
 ```bash
 python run_cli.py Simple_Beam.STL \
   --unit mm \
-  --mesh-size 50 \
+  --mesh-size 100 \
   --material steel \
-  --boundary-conditions boundary_conditions.json \
-  --output Simple_Beam_results.npz
+  --boundary-conditions examples/simple_beam_smoke_boundary_conditions.json \
+  --output outputs/Simple_Beam_smoke_results.npz
 ```
 
 `--output` is optional; the default is `<STL stem>_results.npz`. The output is a
 self-contained archive with normalized geometry, all `SolverResult` arrays,
 nodal Von Mises stress, and JSON metadata. Use the same STL and mesh-size when
 inspecting mesh node IDs for the boundary-condition file.
+
+For a pipeline smoke test on `Simple_Beam.STL`, use
+`examples/simple_beam_smoke_boundary_conditions.json` with `--mesh-size 100`.
+Its node IDs and simple 1 N load/three-node support are specific to that mesh
+setup; do not treat these arbitrary constraints as a validated engineering
+analysis.
+
+To create plots from the smoke-test result:
+
+```bash
+python plot_results.py outputs/Simple_Beam_smoke_results.npz \
+  --output-directory outputs/plots
+```
+
+The PNG files are written to `outputs/plots/`.
 
 ## Plot solver results
 
