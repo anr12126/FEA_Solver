@@ -33,6 +33,10 @@ Node IDs are contiguous integers starting at `0`. Each node record contains:
 - `id`: zero-based node number
 - `x`, `y`, `z`: Cartesian coordinates in source units
 
+Boundary-condition `node_ids` refer to each node record's `id` value. They are
+not STL vertex IDs or tetrahedron IDs; for example, a node record with `"id": 10`
+is selected with `"node_ids": [10]`.
+
 The mesh-generation `mesh_size` option also uses source STL units. A mesh JSON file
 does not identify whether those source units were meters, millimeters, or inches;
 the run configuration must carry that choice separately.

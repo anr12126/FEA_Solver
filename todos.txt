@@ -3,7 +3,7 @@ FEA Solver To Do
 Run-readiness assessment — 2026-12-07
 
 The project is not ready for a reliable end-to-end run from STL yet. The mesh,
-material, boundary-condition, and solver APIs exist, and all 21 unit tests pass;
+material, boundary-condition, and solver APIs exist, and all 24 unit tests pass;
 however, there is no numerical run script or result-file writer. The documented
 mesh CLI does not start because of its `__main__` guard typo. A recorded earlier
 meshing run generated 16,249 nodes and 65,260 tetrahedra from `Simple_Beam.STL`;
@@ -28,7 +28,7 @@ Engineer 2 — branch: feature/materials-boundary-conditions
 - [x] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
 - [x] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
 - [ ] Add a numerical run command that accepts an STL, requires `m`, `mm`, or `in`, uses the selected source unit for mesh-size, converts coordinates to meters, loads material and boundary-condition JSON, calls the solver, and writes the agreed self-contained NPZ result archive. Depends on practical solver support for generated meshes.
-- [ ] Update boundary-condition validation to reject repeated node IDs within a force entry; add a documented example and run guide explaining zero-based node IDs, total-force distribution, force units, and displacement units.
+- [x] Reject repeated node IDs within a force entry; document the boundary-condition example, zero-based mesh-node mapping, total-force distribution, force units, and displacement units.
 
 Engineer 3 — branch: feature/fea-solver-verification
 - [x] Define NumPy array and dataclass adapter validation; add shape, finite-value, topology, fixed-DOF, and node-ID tests. (PR 1)

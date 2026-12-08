@@ -67,10 +67,10 @@ equally among its listed unique node IDs; separate entries add together.
 Displacement components are in meters; an omitted or `null` axis is
 unconstrained. A displacement entry must constrain at least one axis.
 
-The total-force distribution and duplicate-ID rules are agreed behavior, but the
-loader and solver changes that enforce them are still pending in `todos.txt`. Until
-those changes land, the current solver adapter applies the full force vector to
-each listed node.
+The loader rejects repeated node IDs within one force entry. The solver change
+that divides each entry's total vector equally across those IDs is still pending
+in `todos.txt`; until it lands, the current solver adapter applies the full
+force vector to each listed node.
 
 The public API is:
 
@@ -125,14 +125,37 @@ Expected units are:
 - displacement components in meters (`m`)
 - node IDs as zero-based integers from the mesh representation
 
+### Preparing boundary-condition inputs
+
+1. Generate a project mesh JSON using the mesh-generation API or CLI documented
+   below.
+2. Inspect the JSON `nodes` array to find the nodes where loads or displacements
+   apply. A node record's `id` is the value to use in `node_ids`; `x`, `y`, and
+   `z` give its coordinates. IDs start at zero and are contiguous. For example,
+   a record with `"id": 10` is referenced as `"node_ids": [10]`.
+3. If selecting nodes in a mesh viewer, use its mesh-node IDs and verify them
+   against the generated mesh file. Do not use STL vertex IDs or tetrahedron IDs.
+4. Save the conditions in the JSON format below, then load them with
+   `load_boundary_conditions("boundary_conditions.json")`.
+
+The force values are totals for each entry, in newtons, and are divided equally
+among that entry's unique node IDs. Reuse an ID in a separate entry when those
+loads should add. Displacement values are in meters; an omitted or `null` axis is
+unconstrained.
+
 Each force entry above applies half of its total vector to node 10 and half to
 node 11. Do not repeat a node ID within one entry. Use separate force entries
 when the loads should be added independently.
 
 The loader validates the file structure and values. It rejects malformed JSON,
 non-object top-level data, non-list sections, missing force axes, unknown axes,
-invalid node IDs, booleans used as numbers, infinite values, and displacement
-constraints that constrain no axis.
+invalid or repeated node IDs within a force entry, booleans used as numbers,
+infinite values, and displacement constraints that constrain no axis.
+
+The numerical STL-to-results command is still under development, so these steps
+prepare and load boundary conditions but do not yet run an analysis. The future
+command will require the STL's source unit and mesh size, a built-in material,
+and this JSON file.
 
 Keeping boundary-condition parsing separate from the solver allows a later GUI or
 another file format to create the same dataclass objects before they reach solver
@@ -169,6 +192,8 @@ Engineer 2's tests verify:
 - loading force and displacement records
 - empty boundary-condition files
 - missing force components
+- repeated node IDs within one force entry
+- repeated IDs across distinct force entries
 - malformed JSON
 
 ## Engineer 1 mesh generation
