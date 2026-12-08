@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from numbers import Real
 from pathlib import Path
 from typing import Any
@@ -38,12 +38,13 @@ _ARRAY_UNITS = {
 
 @dataclass(frozen=True)
 class AnalysisOutput:
-    """Solver fields and archive path produced by an in-memory mesh analysis."""
+    """Solver fields and archive metadata, optionally paired with a saved path."""
 
-    output_path: Path
+    output_path: Path | None
     mesh: Mesh
     result: SolverResult
     nodal_von_mises: np.ndarray
+    archive_metadata: dict[str, Any]
 
 
 def source_unit_scale(source_unit: str) -> float:
@@ -131,6 +132,54 @@ def _write_result_archive(
     return output_path
 
 
+def _validate_result_path(output_path: str | Path) -> Path:
+    destination = Path(output_path).expanduser()
+    if destination.suffix.lower() != ".npz":
+        raise ValueError("output_path must have a .npz extension")
+    return destination
+
+
+def analyze_mesh(
+    mesh: Mesh,
+    source_unit: str,
+    material: LinearElasticMaterial,
+    boundary_conditions: BoundaryConditions,
+    mesh_size: float | None = None,
+) -> AnalysisOutput:
+    """Solve an existing mesh and retain results in memory without saving."""
+
+    scale = source_unit_scale(source_unit)
+    unit = source_unit.strip().lower()
+    validated_mesh_size = _validate_mesh_size(mesh_size)
+    meter_mesh = convert_mesh_to_meters(mesh, unit)
+    result = solve_mesh(meter_mesh, material, boundary_conditions)
+    von_mises = nodal_von_mises(result.nodal_stresses)
+    metadata = _metadata(unit, scale, validated_mesh_size, material)
+    return AnalysisOutput(
+        output_path=None,
+        mesh=meter_mesh,
+        result=result,
+        nodal_von_mises=von_mises,
+        archive_metadata=metadata,
+    )
+
+
+def save_analysis_output(
+    analysis: AnalysisOutput,
+    output_path: str | Path,
+) -> Path:
+    """Write an in-memory analysis to the shared NumPy result archive format."""
+
+    destination = _validate_result_path(output_path)
+    return _write_result_archive(
+        destination,
+        analysis.mesh,
+        analysis.result,
+        analysis.nodal_von_mises,
+        analysis.archive_metadata,
+    )
+
+
 def run_mesh_analysis(
     mesh: Mesh,
     source_unit: str,
@@ -141,30 +190,16 @@ def run_mesh_analysis(
 ) -> AnalysisOutput:
     """Solve an existing mesh and save results without remeshing its source STL."""
 
-    scale = source_unit_scale(source_unit)
-    unit = source_unit.strip().lower()
-    validated_mesh_size = _validate_mesh_size(mesh_size)
-    destination = Path(output_path).expanduser()
-    if destination.suffix.lower() != ".npz":
-        raise ValueError("output_path must have a .npz extension")
-
-    meter_mesh = convert_mesh_to_meters(mesh, unit)
-    result = solve_mesh(meter_mesh, material, boundary_conditions)
-    von_mises = nodal_von_mises(result.nodal_stresses)
-    metadata = _metadata(unit, scale, validated_mesh_size, material)
-    written_path = _write_result_archive(
-        destination,
-        meter_mesh,
-        result,
-        von_mises,
-        metadata,
+    destination = _validate_result_path(output_path)
+    analysis = analyze_mesh(
+        mesh,
+        source_unit,
+        material,
+        boundary_conditions,
+        mesh_size,
     )
-    return AnalysisOutput(
-        output_path=written_path,
-        mesh=meter_mesh,
-        result=result,
-        nodal_von_mises=von_mises,
-    )
+    written_path = save_analysis_output(analysis, destination)
+    return replace(analysis, output_path=written_path)
 
 
 def run_analysis(
@@ -189,11 +224,14 @@ def run_analysis(
     material = get_material(material_name)
     boundary_conditions = load_boundary_conditions(boundary_source)
     source_mesh = generate_mesh(source, validated_mesh_size)
-    return run_mesh_analysis(
+    result = run_mesh_analysis(
         source_mesh,
         unit,
         material,
         boundary_conditions,
         destination,
         validated_mesh_size,
-    ).output_path
+    )
+    if result.output_path is None:
+        raise RuntimeError("run_mesh_analysis completed without saving an archive")
+    return result.output_path

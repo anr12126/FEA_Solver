@@ -1,7 +1,9 @@
 import unittest
+from unittest.mock import patch
 
 from fea.meshing import Mesh
 from fea.surface_selection import (
+    SurfaceRegionSelector,
     boundary_faces,
     select_coplanar_region,
     surface_pressure_loads,
@@ -63,6 +65,23 @@ class SurfaceSelectionTests(unittest.TestCase):
         self.assertEqual((0, 1, 2, 3), region.node_ids)
         self.assertAlmostEqual(1.0, region.area)
         self.assertAlmostEqual(-1.0, region.normal[2])
+
+    def test_surface_region_selector_reuses_boundary_adjacency(self) -> None:
+        seed = next(
+            cell_id
+            for cell_id, face in enumerate(boundary_faces(self.mesh))
+            if all(self.mesh.nodes[node_id][2] == 0.0 for node_id in face)
+        )
+        with patch(
+            "fea.surface_selection.boundary_faces",
+            wraps=boundary_faces,
+        ) as extract_faces:
+            selector = SurfaceRegionSelector(self.mesh)
+            first_region = selector.select_coplanar_region(seed)
+            second_region = selector.select_coplanar_region(seed)
+
+        self.assertEqual(first_region, second_region)
+        extract_faces.assert_called_once_with(self.mesh)
 
     def test_does_not_group_disconnected_coplanar_surfaces(self) -> None:
         shifted_nodes = tuple(

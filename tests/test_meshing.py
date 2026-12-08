@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from fea.meshing import (
@@ -44,14 +45,22 @@ class MeshingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid node ID"):
                 load_mesh_file(path)
 
-    def test_supported_real_stl_mesh_is_bounded(self) -> None:
+    def test_supported_real_stl_mesh_is_bounded_on_worker_thread(self) -> None:
         stl_path = Path(__file__).resolve().parents[1] / "Simple_Beam.STL"
-        mesh = generate_mesh(stl_path, mesh_size=100)
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            mesh = executor.submit(generate_mesh, stl_path, mesh_size=100).result()
 
         self.assertGreater(len(mesh.nodes), 0)
         self.assertGreater(len(mesh.tetrahedra), 0)
         self.assertLess(len(mesh.nodes), 10_000)
         self.assertLess(len(mesh.tetrahedra), 20_000)
+
+    def test_modified_beam_stl_with_sharp_features_can_be_meshed(self) -> None:
+        stl_path = Path(__file__).resolve().parents[1] / "Modified_Beam.STL"
+        mesh = generate_mesh(stl_path, mesh_size=100)
+
+        self.assertGreater(len(mesh.nodes), 0)
+        self.assertGreater(len(mesh.tetrahedra), 0)
 
     def test_invalid_stl_geometry_returns_clear_error(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

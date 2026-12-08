@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
+from multiprocessing.connection import Connection
 from pathlib import Path
 from typing import Iterable, Sequence
 
@@ -40,8 +42,8 @@ def generate_mesh(stl_path: str | Path, mesh_size: float | None = None) -> Mesh:
         raise MeshGenerationError(f"STL file not found: {source}")
 
     try:
-        gmsh.initialize()
-    except (RuntimeError, OSError) as exc:
+        gmsh.initialize(interruptible=False)
+    except Exception as exc:
         raise MeshGenerationError(f"Could not initialize Gmsh: {exc}") from exc
 
     try:
@@ -59,7 +61,7 @@ def generate_mesh(stl_path: str | Path, mesh_size: float | None = None) -> Mesh:
         if not surface_entities:
             raise MeshGenerationError(f"No surface geometry found in STL file: {source}")
 
-        gmsh.model.mesh.classifySurfaces(2.0 * 3.141592653589793 / 3.0, True, True)
+        gmsh.model.mesh.classifySurfaces(math.pi / 3.0, True, True)
         gmsh.model.mesh.createGeometry()
 
         volumes = gmsh.model.getEntities(3)
@@ -98,12 +100,26 @@ def generate_mesh(stl_path: str | Path, mesh_size: float | None = None) -> Mesh:
             raise MeshGenerationError("Gmsh did not generate any tetrahedral elements")
 
         return Mesh(nodes=nodes, tetrahedra=tuple(tetrahedra))
-    except (OSError, RuntimeError, ValueError) as exc:
+    except Exception as exc:
         if isinstance(exc, MeshGenerationError):
             raise
         raise MeshGenerationError(str(exc)) from exc
     finally:
         gmsh.finalize()
+
+
+def _generate_mesh_in_process(
+    stl_path: str,
+    mesh_size: float,
+    result_connection: Connection,
+) -> None:
+    try:
+        try:
+            result_connection.send((True, generate_mesh(stl_path, mesh_size)))
+        except Exception as exc:
+            result_connection.send((False, str(exc)))
+    finally:
+        result_connection.close()
 
 
 def write_mesh_file(mesh: Mesh, output_path: str | Path) -> Path:
