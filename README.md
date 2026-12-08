@@ -239,7 +239,7 @@ re-run or recalculate the solver.
 
 The NumPy-based solver and verification contract is documented in
 [`docs/specs/engineer-3-solver.md`](docs/specs/engineer-3-solver.md).
-The fifth verification check remains an explicit team decision.
+The fifth verification check is a linear affine-displacement patch test.
 
 ## Engineer 3 solver implementation
 
@@ -247,6 +247,10 @@ The `fea.solver` module provides linear tetrahedral stiffness assembly,
 prescribed-displacement solving, element/nodal stresses, reaction forces,
 nodal Von Mises stress, and `solve_mesh()` for the existing mesh, material, and
 boundary-condition objects.
+
+`verify_linear_patch_test()` provides the fifth FEA verification: it prescribes
+an affine nodal displacement field and compares element strains, element stresses,
+and nodal stresses against analytical results with default `1e-10` tolerances.
 
 Solver solves use SciPy sparse CSR stiffness assembly and sparse LU factorization,
 while `assemble_stiffness()` retains the dense NumPy API for compatibility and

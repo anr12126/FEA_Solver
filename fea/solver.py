@@ -28,6 +28,16 @@ class SolverResult:
     reaction_forces: np.ndarray
 
 
+@dataclass(frozen=True)
+class PatchTestResult:
+    passed: bool
+    max_element_strain_error: float
+    max_element_stress_error: float
+    max_nodal_stress_error: float
+    expected_strain: np.ndarray
+    expected_stress: np.ndarray
+
+
 def _validate_mesh(
     nodes: np.ndarray,
     tetrahedra: np.ndarray,
@@ -255,27 +265,26 @@ def solve_linear_elastic(
     fixed_mask = np.zeros(n_dofs, dtype=bool)
     fixed_mask[fixed] = True
     free = np.flatnonzero(~fixed_mask)
-    if free.size == 0:
-        raise ValueError("at least one degree of freedom must remain free")
 
     displacements = np.zeros(n_dofs, dtype=np.float64)
     displacements[fixed] = prescribed
-    try:
-        free_stiffness = stiffness.tocsr()[free][:, free].tocsc()
-        right_hand_side = (
-            forces[free]
-            - stiffness.tocsr()[free][:, fixed] @ displacements[fixed]
-        )
-        free_solution = sparse_linalg.splu(free_stiffness).solve(right_hand_side)
-    except RuntimeError as exc:
-        raise SingularStiffnessError(
-            "the free-DOF stiffness matrix is singular"
-        ) from exc
-    if not np.all(np.isfinite(free_solution)):
-        raise SingularStiffnessError(
-            "the free-DOF stiffness matrix is singular"
-        )
-    displacements[free] = free_solution
+    if free.size:
+        try:
+            free_stiffness = stiffness.tocsr()[free][:, free].tocsc()
+            right_hand_side = (
+                forces[free]
+                - stiffness.tocsr()[free][:, fixed] @ displacements[fixed]
+            )
+            free_solution = sparse_linalg.splu(free_stiffness).solve(right_hand_side)
+        except RuntimeError as exc:
+            raise SingularStiffnessError(
+                "the free-DOF stiffness matrix is singular"
+            ) from exc
+        if not np.all(np.isfinite(free_solution)):
+            raise SingularStiffnessError(
+                "the free-DOF stiffness matrix is singular"
+            )
+        displacements[free] = free_solution
     reaction_forces = (stiffness @ displacements - forces).reshape((-1, 3))
 
     elasticity = constitutive_matrix(youngs_modulus, poisson_ratio)
@@ -325,6 +334,124 @@ def nodal_von_mises(stress: np.ndarray) -> np.ndarray:
             + (zz - xx) ** 2
             + 6.0 * (xy ** 2 + yz ** 2 + zx ** 2)
         )
+    )
+
+
+def verify_linear_patch_test(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+    youngs_modulus: float,
+    poisson_ratio: float,
+    displacement_gradient: np.ndarray,
+    displacement_offset: np.ndarray | None = None,
+    rtol: float = 1e-10,
+    atol: float = 1e-10,
+) -> PatchTestResult:
+    """Verify an affine displacement patch exactly on a tetrahedral mesh."""
+
+    node_array, element_array = _validate_mesh(nodes, tetrahedra)
+    youngs_modulus, poisson_ratio = _validate_material(
+        youngs_modulus,
+        poisson_ratio,
+    )
+    if not isinstance(displacement_gradient, np.ndarray):
+        raise ValueError("displacement_gradient must be a NumPy array")
+    if displacement_gradient.shape != (3, 3):
+        raise ValueError("displacement_gradient must have shape (3, 3)")
+    if not np.issubdtype(displacement_gradient.dtype, np.number):
+        raise ValueError("displacement_gradient must contain numeric values")
+    gradient = np.asarray(displacement_gradient, dtype=np.float64)
+    if not np.all(np.isfinite(gradient)):
+        raise ValueError("displacement_gradient must contain finite values")
+
+    if displacement_offset is None:
+        offset = np.zeros(3, dtype=np.float64)
+    else:
+        if not isinstance(displacement_offset, np.ndarray):
+            raise ValueError("displacement_offset must be a NumPy array")
+        if displacement_offset.shape != (3,) or not np.issubdtype(
+            displacement_offset.dtype,
+            np.number,
+        ):
+            raise ValueError("displacement_offset must have shape (3,) and numeric dtype")
+        offset = np.asarray(displacement_offset, dtype=np.float64)
+        if not np.all(np.isfinite(offset)):
+            raise ValueError("displacement_offset must contain finite values")
+
+    if isinstance(rtol, (bool, np.bool_)) or isinstance(atol, (bool, np.bool_)):
+        raise ValueError("patch-test tolerances must be numeric")
+    try:
+        rtol = float(rtol)
+        atol = float(atol)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("patch-test tolerances must be numeric") from exc
+    if not np.isfinite(rtol) or rtol < 0 or not np.isfinite(atol) or atol < 0:
+        raise ValueError("patch-test tolerances must be finite and non-negative")
+
+    prescribed = node_array @ gradient.T + offset
+    prescribed_vector = prescribed.reshape(-1)
+    fixed_dofs = np.arange(3 * node_array.shape[0], dtype=np.int64)
+    result = solve_linear_elastic(
+        node_array,
+        element_array,
+        youngs_modulus,
+        poisson_ratio,
+        np.zeros(3 * node_array.shape[0], dtype=np.float64),
+        fixed_dofs,
+        prescribed_vector,
+    )
+
+    expected_strain = np.array(
+        [
+            gradient[0, 0],
+            gradient[1, 1],
+            gradient[2, 2],
+            gradient[0, 1] + gradient[1, 0],
+            gradient[1, 2] + gradient[2, 1],
+            gradient[2, 0] + gradient[0, 2],
+        ],
+        dtype=np.float64,
+    )
+    expected_stress = constitutive_matrix(
+        youngs_modulus,
+        poisson_ratio,
+    ) @ expected_strain
+    element_strain_error = np.max(
+        np.abs(result.element_strains - expected_strain)
+    )
+    element_stress_error = np.max(
+        np.abs(result.element_stresses - expected_stress)
+    )
+    nodal_stress_error = np.max(
+        np.abs(result.nodal_stresses - expected_stress)
+    )
+    passed = (
+        np.allclose(
+            result.element_strains,
+            expected_strain,
+            rtol=rtol,
+            atol=atol,
+        )
+        and np.allclose(
+            result.element_stresses,
+            expected_stress,
+            rtol=rtol,
+            atol=atol,
+        )
+        and np.allclose(
+            result.nodal_stresses,
+            expected_stress,
+            rtol=rtol,
+            atol=atol,
+        )
+    )
+    return PatchTestResult(
+        passed=passed,
+        max_element_strain_error=float(element_strain_error),
+        max_element_stress_error=float(element_stress_error),
+        max_nodal_stress_error=float(nodal_stress_error),
+        expected_strain=expected_strain,
+        expected_stress=expected_stress,
     )
 
 
