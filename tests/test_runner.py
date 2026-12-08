@@ -50,7 +50,11 @@ class RunnerTests(unittest.TestCase):
             ],
             "displacements": [
                 {
-                    "node_ids": [0, 1, 2],
+                    "node_ids": [0],
+                    "components": {"x": 2e-6, "y": 0.0, "z": 0.0},
+                },
+                {
+                    "node_ids": [1, 2],
                     "components": {"x": 0.0, "y": 0.0, "z": 0.0},
                 }
             ],
@@ -97,7 +101,9 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual((4, 6), archive["nodal_stresses"].shape)
                 self.assertEqual((4, 3), archive["reaction_forces"].shape)
                 self.assertEqual((4,), archive["nodal_von_mises"].shape)
+                self.assertEqual((), archive["metadata_json"].shape)
                 self.assertTrue(np.allclose(archive["nodes_m"][1], [1e-3, 0, 0]))
+                self.assertEqual(2e-6, archive["displacements"][0, 0])
 
                 metadata = json.loads(str(archive["metadata_json"].item()))
                 self.assertEqual(1, metadata["format_version"])

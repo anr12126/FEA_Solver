@@ -134,12 +134,13 @@ def run_analysis(
     unit = source_unit.strip().lower()
     validated_mesh_size = _validate_mesh_size(mesh_size)
     source = Path(stl_path).expanduser()
+    boundary_source = Path(boundary_conditions_path).expanduser()
     destination = Path(output_path).expanduser()
     if destination.suffix.lower() != ".npz":
         raise ValueError("output_path must have a .npz extension")
 
     material = get_material(material_name)
-    boundary_conditions = load_boundary_conditions(boundary_conditions_path)
+    boundary_conditions = load_boundary_conditions(boundary_source)
     source_mesh = generate_mesh(source, validated_mesh_size)
     meter_mesh = convert_mesh_to_meters(source_mesh, unit)
     result = solve_mesh(meter_mesh, material, boundary_conditions)
