@@ -12,6 +12,7 @@ from .boundary_conditions import (
 )
 from .materials import LinearElasticMaterial
 from .meshing import Mesh
+from .runner import convert_mesh_to_meters
 from .surface_selection import SurfaceRegion, surface_pressure_loads
 from .units import force_to_newtons, modulus_to_pascals, pressure_to_pascals
 
@@ -46,12 +47,14 @@ def custom_material(
 
 def build_boundary_conditions(
     mesh: Mesh,
+    source_unit: str,
     fixed_region: SurfaceRegion,
     surface_pressures: Sequence[SurfacePressureInput],
     point_forces: Sequence[PointForceInput],
 ) -> BoundaryConditions:
     """Build solver boundary conditions from the current mesh selections."""
 
+    meter_mesh = convert_mesh_to_meters(mesh, source_unit)
     if not fixed_region.node_ids:
         raise ValueError("A fixed surface must contain at least one mesh node")
     if any(node_id < 0 or node_id >= len(mesh.nodes) for node_id in fixed_region.node_ids):
@@ -64,7 +67,7 @@ def build_boundary_conditions(
             surface_pressure.unit,
         )
         forces.extend(
-            surface_pressure_loads(mesh, surface_pressure.region, pressure_pa)
+            surface_pressure_loads(meter_mesh, surface_pressure.region, pressure_pa)
         )
 
     for point_force in point_forces:

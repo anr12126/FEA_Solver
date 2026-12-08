@@ -33,6 +33,7 @@ class GuiModelTests(unittest.TestCase):
     def test_builds_fixed_support_and_converts_surface_and_point_loads(self) -> None:
         conditions = build_boundary_conditions(
             self.mesh,
+            "m",
             self.base_region,
             (SurfacePressureInput(self.base_region, 1.0, "MPa"),),
             (PointForceInput(4, (0.0, -1.0, 0.0), "kN"),),
@@ -51,10 +52,25 @@ class GuiModelTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out-of-range"):
             build_boundary_conditions(
                 self.mesh,
+                "m",
                 self.base_region,
                 (),
                 (PointForceInput(10, (1.0, 0.0, 0.0), "N"),),
             )
+
+    def test_pressure_uses_meter_area_for_millimeter_mesh(self) -> None:
+        conditions = build_boundary_conditions(
+            self.mesh,
+            "mm",
+            self.base_region,
+            (SurfacePressureInput(self.base_region, 1.0, "MPa"),),
+            (),
+        )
+
+        self.assertAlmostEqual(
+            -1.0,
+            sum(load.components[2] for load in conditions.forces),
+        )
 
     def test_custom_material_uses_si_and_omits_static_density(self) -> None:
         material = custom_material(2.0, "GPa", 0.25)

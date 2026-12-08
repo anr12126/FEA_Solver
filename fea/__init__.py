@@ -33,10 +33,17 @@ from .plotting import (
     plot_nodal_stress,
     plot_stress,
 )
-from .runner import convert_mesh_to_meters, run_analysis, source_unit_scale
+from .runner import (
+    AnalysisOutput,
+    convert_mesh_to_meters,
+    run_analysis,
+    run_mesh_analysis,
+    source_unit_scale,
+)
 
 __all__ = [
     "BoundaryConditions",
+    "AnalysisOutput",
     "DisplacementConstraint",
     "LinearElasticMaterial",
     "Mesh",
@@ -61,6 +68,7 @@ __all__ = [
     "plot_nodal_stress",
     "plot_stress",
     "run_analysis",
+    "run_mesh_analysis",
     "solve_linear_elastic",
     "solve_mesh",
     "source_unit_scale",

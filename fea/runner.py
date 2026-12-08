@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import json
 import math
+from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
-from .boundary_conditions import load_boundary_conditions
+from .boundary_conditions import BoundaryConditions, load_boundary_conditions
 from .materials import LinearElasticMaterial, get_material
 from .meshing import Mesh, generate_mesh
 from .solver import SolverResult, nodal_von_mises, solve_mesh
@@ -33,6 +34,16 @@ _ARRAY_UNITS = {
     "reaction_forces": "N",
     "nodal_von_mises": "Pa",
 }
+
+
+@dataclass(frozen=True)
+class AnalysisOutput:
+    """Solver fields and archive path produced by an in-memory mesh analysis."""
+
+    output_path: Path
+    mesh: Mesh
+    result: SolverResult
+    nodal_von_mises: np.ndarray
 
 
 def source_unit_scale(source_unit: str) -> float:
@@ -120,6 +131,42 @@ def _write_result_archive(
     return output_path
 
 
+def run_mesh_analysis(
+    mesh: Mesh,
+    source_unit: str,
+    material: LinearElasticMaterial,
+    boundary_conditions: BoundaryConditions,
+    output_path: str | Path,
+    mesh_size: float | None = None,
+) -> AnalysisOutput:
+    """Solve an existing mesh and save results without remeshing its source STL."""
+
+    scale = source_unit_scale(source_unit)
+    unit = source_unit.strip().lower()
+    validated_mesh_size = _validate_mesh_size(mesh_size)
+    destination = Path(output_path).expanduser()
+    if destination.suffix.lower() != ".npz":
+        raise ValueError("output_path must have a .npz extension")
+
+    meter_mesh = convert_mesh_to_meters(mesh, unit)
+    result = solve_mesh(meter_mesh, material, boundary_conditions)
+    von_mises = nodal_von_mises(result.nodal_stresses)
+    metadata = _metadata(unit, scale, validated_mesh_size, material)
+    written_path = _write_result_archive(
+        destination,
+        meter_mesh,
+        result,
+        von_mises,
+        metadata,
+    )
+    return AnalysisOutput(
+        output_path=written_path,
+        mesh=meter_mesh,
+        result=result,
+        nodal_von_mises=von_mises,
+    )
+
+
 def run_analysis(
     stl_path: str | Path,
     source_unit: str,
@@ -130,7 +177,7 @@ def run_analysis(
 ) -> Path:
     """Mesh an STL, solve it, and save the agreed self-contained result archive."""
 
-    scale = source_unit_scale(source_unit)
+    source_unit_scale(source_unit)
     unit = source_unit.strip().lower()
     validated_mesh_size = _validate_mesh_size(mesh_size)
     source = Path(stl_path).expanduser()
@@ -142,8 +189,11 @@ def run_analysis(
     material = get_material(material_name)
     boundary_conditions = load_boundary_conditions(boundary_source)
     source_mesh = generate_mesh(source, validated_mesh_size)
-    meter_mesh = convert_mesh_to_meters(source_mesh, unit)
-    result = solve_mesh(meter_mesh, material, boundary_conditions)
-    von_mises = nodal_von_mises(result.nodal_stresses)
-    metadata = _metadata(unit, scale, validated_mesh_size, material)
-    return _write_result_archive(destination, meter_mesh, result, von_mises, metadata)
+    return run_mesh_analysis(
+        source_mesh,
+        unit,
+        material,
+        boundary_conditions,
+        destination,
+        validated_mesh_size,
+    ).output_path
