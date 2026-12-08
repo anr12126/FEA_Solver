@@ -1,6 +1,7 @@
 """Linear-elastic material definitions."""
 
 from dataclasses import dataclass
+import math
 
 
 @dataclass(frozen=True)
@@ -10,17 +11,22 @@ class LinearElasticMaterial:
     name: str
     youngs_modulus: float
     poisson_ratio: float
-    density: float
+    density: float | None = None
 
     def __post_init__(self) -> None:
         if not self.name.strip():
             raise ValueError("Material name must not be empty")
-        if self.youngs_modulus <= 0:
-            raise ValueError("Young's modulus must be positive")
-        if not -1.0 < self.poisson_ratio < 0.5:
+        if not math.isfinite(self.youngs_modulus) or self.youngs_modulus <= 0:
+            raise ValueError("Young's modulus must be finite and positive")
+        if (
+            not math.isfinite(self.poisson_ratio)
+            or not -1.0 < self.poisson_ratio < 0.5
+        ):
             raise ValueError("Poisson's ratio must be greater than -1 and less than 0.5")
-        if self.density <= 0:
-            raise ValueError("Density must be positive")
+        if self.density is not None and (
+            not math.isfinite(self.density) or self.density <= 0
+        ):
+            raise ValueError("Density must be finite and positive")
 
 
 BUILT_IN_MATERIALS = {

@@ -6,7 +6,17 @@ from unittest.mock import patch
 
 import numpy as np
 
-from fea import Mesh, convert_mesh_to_meters, run_analysis, source_unit_scale
+from fea import (
+    BoundaryConditions,
+    DisplacementConstraint,
+    LinearElasticMaterial,
+    Mesh,
+    PointLoad,
+    convert_mesh_to_meters,
+    run_analysis,
+    run_mesh_analysis,
+    source_unit_scale,
+)
 from fea.plotting import load_result_archive
 from fea.runner import _validate_mesh_size
 
@@ -146,6 +156,34 @@ class RunnerTests(unittest.TestCase):
                         Path(directory) / "results.json",
                     )
             mesh_mock.assert_not_called()
+
+    def test_run_mesh_analysis_solves_existing_mesh_and_returns_fields(self) -> None:
+        material = LinearElasticMaterial("custom", 70e9, 0.3)
+        conditions = BoundaryConditions(
+            forces=(PointLoad((3,), (1000.0, 0.0, 0.0)),),
+            displacements=(
+                DisplacementConstraint((0, 1, 2), (0.0, 0.0, 0.0)),
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "in-memory.npz"
+            analysis = run_mesh_analysis(
+                self.source_mesh,
+                "mm",
+                material,
+                conditions,
+                output_path,
+            )
+
+            self.assertEqual(output_path, analysis.output_path)
+            self.assertEqual((1e-3, 0.0, 0.0), analysis.mesh.nodes[1])
+            self.assertEqual((4, 3), analysis.result.displacements.shape)
+            self.assertEqual((4,), analysis.nodal_von_mises.shape)
+            self.assertTrue(output_path.is_file())
+            with np.load(output_path, allow_pickle=False) as archive:
+                metadata = json.loads(str(archive["metadata_json"].item()))
+            self.assertEqual("custom", metadata["material"]["name"])
+            self.assertIsNone(metadata["material"]["density_kg_per_m3"])
 
 
 if __name__ == "__main__":

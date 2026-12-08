@@ -7,12 +7,13 @@ objects. The implementation is being developed across three engineer-owned areas
 - material and boundary-condition inputs
 - solver implementation and verification
 
-This README documents the work completed by **Engineer 2**.
+This README documents the work completed by **Engineer 2** and the desktop FEA
+workflow.
 
 ## Engineer 2 implementation
 
-Engineer 2 owns material selection and file-based boundary conditions. The code is
-separated into two modules so that future solver and GUI code can use each part
+Engineer 2 owns material selection and file-based boundary conditions. The code
+is separated into two modules so that solver, CLI, and GUI code can use each part
 independently:
 
 - `fea/materials.py` — linear-elastic material definitions
@@ -28,7 +29,7 @@ independently:
 | `name` | Material name | Text |
 | `youngs_modulus` | Stiffness of the material | Pascals (Pa) |
 | `poisson_ratio` | Ratio of transverse to axial strain | Dimensionless |
-| `density` | Mass per unit volume | kg/m³ |
+| `density` | Optional mass per unit volume | kg/m³ |
 
 Two built-in materials are currently available:
 
@@ -47,9 +48,12 @@ steel = get_material(" Steel ")
 print(steel.youngs_modulus)  # 200e9
 ```
 
-Creating a material with an empty name, a non-positive Young's modulus or density,
-or a Poisson's ratio outside `(-1, 0.5)` raises `ValueError`. Unknown material names
-also raise `ValueError` and include the available material names in the message.
+Creating a material with an empty name, a non-finite or non-positive Young's
+modulus or density, or a Poisson's ratio outside `(-1, 0.5)` raises `ValueError`.
+Unknown material names also raise `ValueError` and include the available material
+names in the message.
+Custom materials may omit density for the current static solver, which only uses
+Young's modulus and Poisson's ratio.
 
 ### Boundary conditions
 
@@ -151,10 +155,10 @@ non-object top-level data, non-list sections, missing force axes, unknown axes,
 invalid or repeated node IDs within a force entry, booleans used as numbers,
 infinite values, and displacement constraints that constrain no axis.
 
-The runner generates the mesh again when it starts the analysis. Keep the STL and
-mesh-size settings the same as when you inspected the node IDs.
+The CLI runner generates the mesh when it starts the analysis. The desktop GUI
+instead reuses the already previewed mesh for its analysis.
 
-Keeping boundary-condition parsing separate from the solver allows a later GUI or
+Keeping boundary-condition parsing separate from the solver allows the GUI or
 another file format to create the same dataclass objects before they reach solver
 code.
 
@@ -199,7 +203,8 @@ Engineer 2's tests verify:
 
 Engineer 1 owns STL meshing and mesh-file output. The implementation keeps Gmsh
 logic in `fea/meshing.py`, while `mesh_cli.py` provides the command-line interface.
-A GUI can call `generate_mesh()`, `write_mesh_file()`, and `load_mesh_file()` later.
+The desktop GUI calls `generate_mesh()` to preview the STL, then passes that
+existing mesh to `run_mesh_analysis()` so analysis does not remesh the model.
 
 Install the mesh dependency:
 
@@ -268,6 +273,27 @@ python plot_results.py result.npz --output-directory plots
 This writes `result_stress.png` and `result_deformation.png`. The plotter reads
 `nodes_m`, `tetrahedra`, `displacements`, and `nodal_von_mises`; it does not
 re-run or recalculate the solver.
+
+## Desktop GUI
+
+Install the requirements and launch from the repository root:
+
+```bash
+./.venv/bin/python run_gui.py
+```
+
+The GUI selects an STL, length unit, and mesh size, then generates a tetrahedral
+preview. Click a triangle to select a connected coplanar patch as a fully fixed
+support. Add signed normal pressure to selected planar patches or X/Y/Z point
+forces at picked mesh nodes. Choose aluminum, steel, or a custom material
+(Young's modulus and Poisson's ratio), then run the linear-static analysis.
+
+The solver runs in the background and saves a self-contained `.npz` result
+archive. The viewer displays the deformed tetrahedral mesh colored by displacement
+magnitude; adjust **Display exaggeration** to change the visual displacement
+scale. Positive pressure follows the selected surface's outward normal and
+negative pressure reverses it. Pressure and force values can be entered in the
+displayed unit selectors.
 
 ## Engineer 3 solver specification
 
