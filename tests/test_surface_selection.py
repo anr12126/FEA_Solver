@@ -1,7 +1,12 @@
 import unittest
 
 from fea.meshing import Mesh
-from fea.surface_selection import boundary_faces, select_coplanar_region
+from fea.surface_selection import (
+    boundary_faces,
+    select_coplanar_region,
+    surface_pressure_loads,
+)
+from fea.units import pressure_to_pascals
 
 
 class SurfaceSelectionTests(unittest.TestCase):
@@ -83,6 +88,27 @@ class SurfaceSelectionTests(unittest.TestCase):
 
         self.assertEqual(2, len(region.cell_ids))
         self.assertTrue(all(node_id < len(self.mesh.nodes) for node_id in region.node_ids))
+
+    def test_surface_pressure_becomes_area_weighted_nodal_loads(self) -> None:
+        faces = boundary_faces(self.mesh)
+        seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(self.mesh.nodes[node_id][2] == 0.0 for node_id in face)
+        )
+        region = select_coplanar_region(self.mesh, seed)
+
+        loads = surface_pressure_loads(
+            self.mesh,
+            region,
+            pressure_to_pascals(1.0, "MPa"),
+        )
+
+        self.assertEqual(2, len(loads))
+        total_z_force = sum(load.components[2] for load in loads)
+        self.assertAlmostEqual(-1_000_000.0, total_z_force)
+        self.assertTrue(all(load.components[0] == 0.0 for load in loads))
+        self.assertTrue(all(load.components[1] == 0.0 for load in loads))
 
     def test_rejects_invalid_seed_and_mesh_references(self) -> None:
         with self.assertRaisesRegex(ValueError, "outside"):

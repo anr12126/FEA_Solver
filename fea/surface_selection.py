@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict, deque
 from dataclasses import dataclass
+import math
 
 import numpy as np
 
+from .boundary_conditions import PointLoad
 from .meshing import Mesh
 
 
@@ -149,3 +151,46 @@ def select_coplanar_region(
         area=area,
         normal=tuple(float(component) for component in seed_normal),
     )
+
+
+def surface_pressure_loads(
+    mesh: Mesh,
+    region: SurfaceRegion,
+    pressure_pa: float,
+) -> tuple[PointLoad, ...]:
+    """Convert signed normal pressure into equivalent triangle nodal forces."""
+
+    if (
+        isinstance(pressure_pa, bool)
+        or not isinstance(pressure_pa, (int, float, np.number))
+        or not np.isfinite(pressure_pa)
+    ):
+        raise ValueError("pressure_pa must be a finite number")
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    normal = np.asarray(region.normal, dtype=np.float64)
+    if normal.shape != (3,) or not np.all(np.isfinite(normal)):
+        raise ValueError("surface region normal must be a finite 3D vector")
+    normal_length = float(np.linalg.norm(normal))
+    if normal_length == 0:
+        raise ValueError("surface region normal must be nonzero")
+    normal /= normal_length
+
+    loads: list[PointLoad] = []
+    for triangle in region.triangles:
+        if (
+            len(triangle) != 3
+            or any(node_id < 0 or node_id >= len(nodes) for node_id in triangle)
+        ):
+            raise ValueError("surface region contains an invalid triangle")
+        a, b, c = nodes[np.asarray(triangle, dtype=np.int64)]
+        area = float(np.linalg.norm(np.cross(b - a, c - a)) * 0.5)
+        if not math.isfinite(area) or area <= 0:
+            raise ValueError("surface region contains a degenerate triangle")
+        force = float(pressure_pa) * area * normal
+        loads.append(
+            PointLoad(
+                node_ids=triangle,
+                components=tuple(float(component) for component in force),
+            )
+        )
+    return tuple(loads)
