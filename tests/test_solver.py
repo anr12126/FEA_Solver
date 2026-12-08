@@ -1,6 +1,7 @@
 import unittest
 
 import numpy as np
+from scipy import sparse
 
 from fea.boundary_conditions import (
     BoundaryConditions,
@@ -11,6 +12,7 @@ from fea.materials import get_material
 from fea.meshing import Mesh
 from fea.solver import (
     SingularStiffnessError,
+    assemble_sparse_stiffness,
     assemble_stiffness,
     constitutive_matrix,
     nodal_von_mises,
@@ -48,6 +50,21 @@ class SolverTests(unittest.TestCase):
         self.assertTrue(np.allclose(stiffness, stiffness.T))
         eigenvalues = np.linalg.eigvalsh(stiffness)
         self.assertGreaterEqual(eigenvalues[-1], 0.0)
+
+    def test_sparse_stiffness_is_csr_and_symmetric(self) -> None:
+        stiffness = assemble_sparse_stiffness(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+        )
+        self.assertIsInstance(stiffness, sparse.csr_matrix)
+        self.assertTrue(
+            np.allclose(
+                stiffness.toarray(),
+                stiffness.T.toarray(),
+            )
+        )
 
     def test_rigid_translation_produces_zero_strain_and_stress(self) -> None:
         fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8], dtype=np.int64)
@@ -162,6 +179,51 @@ class SolverTests(unittest.TestCase):
         result = solve_mesh(mesh, get_material("steel"), boundary)
         self.assertEqual((4, 3), result.displacements.shape)
         self.assertEqual((4, 6), result.nodal_stresses.shape)
+
+    def test_force_entry_is_distributed_across_unique_nodes(self) -> None:
+        mesh = Mesh(
+            nodes=tuple(map(tuple, self.nodes.tolist())),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        boundary = BoundaryConditions(
+            forces=(
+                PointLoad(node_ids=(2, 3), components=(10.0, -6.0, 0.0)),
+                PointLoad(node_ids=(3,), components=(2.0, 0.0, 0.0)),
+            ),
+            displacements=(DisplacementConstraint(
+                node_ids=(0, 1, 2),
+                components=(0.0, 0.0, 0.0),
+            ),),
+        )
+        result = solve_mesh(mesh, get_material("steel"), boundary)
+        free_reaction = result.reaction_forces.sum(axis=0)
+        self.assertTrue(np.allclose(free_reaction, [-12.0, 6.0, 0.0], atol=1e-8))
+
+    def test_sparse_storage_is_smaller_than_dense_for_large_regular_mesh(self) -> None:
+        axis = np.linspace(0.0, 1.0, 6)
+        coordinates = np.array(
+            [(x, y, z) for z in axis for y in axis for x in axis],
+            dtype=np.float64,
+        )
+        tetrahedra = np.array(
+            [[index, index + 1, index + 6, index + 36] for index in range(25)],
+            dtype=np.int64,
+        )
+        if np.any(tetrahedra >= coordinates.shape[0]):
+            tetrahedra = np.array([[0, 1, 6, 36]], dtype=np.int64)
+        stiffness = assemble_sparse_stiffness(
+            coordinates,
+            tetrahedra,
+            1000.0,
+            0.25,
+        )
+        dense_bytes = (3 * coordinates.shape[0]) ** 2 * 8
+        sparse_bytes = (
+            stiffness.data.nbytes
+            + stiffness.indices.nbytes
+            + stiffness.indptr.nbytes
+        )
+        self.assertLess(sparse_bytes, dense_bytes)
 
 
 if __name__ == "__main__":
