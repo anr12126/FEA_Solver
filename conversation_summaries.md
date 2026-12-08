@@ -60,6 +60,75 @@ Implement the first Engineer 1 task on a branch named `meshing`: use Gmsh to mes
 - Successfully meshed `Simple_Beam.STL`; Gmsh generated 16,249 nodes and 65,260 tetrahedra and wrote `Simple_Beam_mesh.json`.
 - Validation: the standard-library unittest suite passes all 11 tests.
 
+### 2026-12-07 — Project run-readiness assessment and task rebalance
+
+**User request**
+
+Assess the whole project and determine whether a one-command numerical run can
+start from an STL, convert explicit source units to meters, load material and
+boundary-condition inputs, solve, and save numerical results. If not ready, update
+`todos.txt` with completed work and rebalance remaining tasks across the three
+engineers.
+
+**AI response / outcome**
+
+- Confirmed the run scope and explicit STL-unit conversion policy with the user.
+- Reviewed `main` at `65c2406`, matching `origin/main`; the Engineer 2 material and
+  boundary-condition dataclasses are accepted by the solver's `solve_mesh()` API.
+- The 21-test suite passes, but it does not exercise a real STL through a solver run.
+- No full analysis runner or result writer exists. The documented mesh CLI's
+  `__main__` guard is misspelled. A coarse Gmsh attempt on `Simple_Beam.STL`
+  failed with overlapping facets; `Modified_Beam.STL` did not finish within four
+  minutes at the attempted coarse setting.
+- The existing dense solver is not practical for the recorded `Simple_Beam.STL`
+  mesh of 16,249 nodes: its global stiffness array alone would require about
+  17.7 GiB.
+- Concluded that a reliable end-to-end run is not ready with the current code.
+  Updated `todos.txt` to retain completed implementation work and distribute
+  meshing/plotting, run orchestration/examples, and solver scalability/result
+  contract/fifth-check work across Engineers 1, 2, and 3.
+
+### 2026-12-07 — Engineer prompt updates
+
+**User request**
+
+Update `ai_engineer_prompts.md` to reflect the revised work and project
+instructions.
+
+**AI response / outcome**
+
+- Replaced the stale initial-project description with the current project state
+  and run-readiness limitations.
+- Updated Engineer 1's assignments for reliable meshing/CLI behavior and plotting,
+  Engineer 2's assignments for the SI-normalizing run command and BC example, and
+  Engineer 3's assignments for solver scalability and the fifth verification
+  check.
+- Added shared coordination requirements for STL units, zero-based node IDs,
+  boundary-condition semantics, and solver-result format.
+
+### 2026-12-07 — Shared interface contract
+
+**User request**
+
+Settle the shared input and result contract for the STL-to-solver workflow.
+
+**AI response / outcome**
+
+- Confirmed with the user that STL source units are explicitly selected from
+  meters, millimeters, and inches, with the option to extend the list later;
+  mesh-size remains in source units and coordinates are converted to meters.
+- Agreed that force entries specify total Newton vectors divided equally among
+  unique zero-based node IDs. Duplicate IDs within an entry are invalid, and
+  separate entries sum. Displacements are in meters; omitted or `null` axes are
+  unconstrained.
+- Agreed on a self-contained `.npz` containing `nodes_m`, `tetrahedra`, all five
+  `SolverResult` arrays, `nodal_von_mises`, and `metadata_json`. Metadata includes
+  format version, source unit/scale, material properties, units, and stress order
+  `[xx, yy, zz, xy, yz, zx]`.
+- Updated `todos.txt`, `ai_engineer_prompts.md`, `README.md`, `MESH_FORMAT.md`,
+  and the Engineer 3 solver specification to record the contract and identify the
+  required implementation/test work. No implementation was started.
+
 ## Append future entries below
 
 ### 2026-12-07 — Engineer 3 solver and verification specification

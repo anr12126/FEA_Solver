@@ -1,14 +1,34 @@
 FEA Solver To Do
 
-Engineering work
+Run-readiness assessment — 2026-12-07
+
+The project is not ready for a reliable end-to-end run from STL yet. The mesh,
+material, boundary-condition, and solver APIs exist, and all 21 unit tests pass;
+however, there is no numerical run script or result-file writer. The documented
+mesh CLI does not start because of its `__main__` guard typo. A recorded earlier
+meshing run generated 16,249 nodes and 65,260 tetrahedra from `Simple_Beam.STL`;
+the current dense solver would allocate about 17.7 GiB for its stiffness matrix
+alone at that size. A separate coarse-mesh attempt on `Simple_Beam.STL` failed
+with overlapping facets, and `Modified_Beam.STL` did not finish within four
+minutes at the attempted coarse setting. The unit test suite does not exercise a
+successful real-STL-to-solver run. STL units are not encoded, so the future runner
+must require an explicit source unit (`m`, `mm`, or `in`) and convert coordinates
+to meters before applying the SI material and force values. The user-approved
+result contract is a self-contained `.npz` containing meter-normalized geometry,
+all `SolverResult` arrays, nodal Von Mises stress, and JSON metadata.
+
+## Engineering work
 
 Engineer 1 — branch: feature/mesh-visualization
-- [x] Integrate Gmsh or another suitable tool to generate a mesh from a selected STL file.
-- [ ] Plot stress and deformation results as color plots, using the solver's agreed result format.
+- [x] Implement the core Gmsh tetrahedral mesher and JSON mesh read/write API.
+- [ ] Make the meshing workflow reliable on real STL inputs: fix the CLI entry-point guard, handle Gmsh failures clearly, and add a bounded integration test that successfully meshes a supported STL.
+- [ ] Plot stress and deformation as color plots using the agreed solver-result format.
 
 Engineer 2 — branch: feature/materials-boundary-conditions
 - [x] Add linear-elastic material selection, including built-in materials such as steel and aluminum with relevant properties.
 - [x] Define and load boundary conditions (force and displacement) from a file; keep a future GUI workflow possible.
+- [ ] Add a numerical run command that accepts an STL, requires `m`, `mm`, or `in`, uses the selected source unit for mesh-size, converts coordinates to meters, loads material and boundary-condition JSON, calls the solver, and writes the agreed self-contained NPZ result archive. Depends on practical solver support for generated meshes.
+- [ ] Update boundary-condition validation to reject repeated node IDs within a force entry; add a documented example and run guide explaining zero-based node IDs, total-force distribution, force units, and displacement units.
 
 Engineer 3 — branch: feature/fea-solver-verification
 - [x] Define NumPy array and dataclass adapter validation; add shape, finite-value, topology, fixed-DOF, and node-ID tests. (PR 1)
@@ -17,11 +37,14 @@ Engineer 3 — branch: feature/fea-solver-verification
 - [x] Implement SolverResult arrays, element/nodal stresses, volume-weighted nodal averaging, and nodal Von Mises stress. (PR 4)
 - [x] Add tests for kinematics, compatibility, constitutive behavior, and equilibrium. (PR 5)
 - [x] Add the solve_mesh convenience adapter and public exports. (PR 6)
+- [ ] Prepare the solver for practical runs: replace or supplement dense stiffness assembly/solution with a scalable approach, and change `solve_mesh()` so each force entry is divided equally among its unique node IDs (separate entries add). Add focused tests for force distribution and practical mesh memory use.
 - [ ] [Blocked: team decision] Agree on and implement the fifth FEA verification check, with deterministic expected results and a pass tolerance.
 
-Shared coordination
-- [ ] Agree on the data/file formats and interfaces between meshing, materials, boundary conditions, solver results, and plots before parallel implementation.
+## Shared coordination
 
-Completed planning
+- [x] Agree on the integration contract: STL units `m`/`mm`/`in` converted to meters; mesh-size in source units; zero-based node IDs; total force per entry divided equally across unique nodes; displacement inputs in meters; and a self-contained NPZ result with geometry, solver arrays, Von Mises stress, and metadata.
+- [ ] Implement and test the agreed contract across meshing, boundary-condition loading, solver, runner, and plotting.
+
+## Completed planning
 - [x] Divide the engineering work across three engineer-owned branches and write the corresponding AI prompts in ai_engineer_prompts.md.
 - [x] Start the shared conversation log in conversation_summaries.md with this conversation and the related prior local session. Each engineer must append summaries of their own AI conversations; other team members' sessions are not accessible here.

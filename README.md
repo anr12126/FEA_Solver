@@ -60,9 +60,17 @@ Boundary-condition objects are immutable dataclasses:
   mesh node IDs.
 - `BoundaryConditions` groups all loads and constraints together.
 
-Node IDs must be non-negative integers. Force components must be finite numbers.
-Displacement components may be `None`, meaning that axis is not constrained.
-However, a displacement entry must constrain at least one axis.
+Node IDs are non-negative, zero-based mesh indices. Repeated IDs within a force
+entry are invalid. Force components must be finite numbers. Under the agreed
+contract, each force entry represents a **total** vector in newtons, divided
+equally among its listed unique node IDs; separate entries add together.
+Displacement components are in meters; an omitted or `null` axis is
+unconstrained. A displacement entry must constrain at least one axis.
+
+The total-force distribution and duplicate-ID rules are agreed behavior, but the
+loader and solver changes that enforce them are still pending in `todos.txt`. Until
+those changes land, the current solver adapter applies the full force vector to
+each listed node.
 
 The public API is:
 
@@ -115,7 +123,11 @@ Expected units are:
 
 - force components in newtons (`N`)
 - displacement components in meters (`m`)
-- node IDs as integers from the mesh representation
+- node IDs as zero-based integers from the mesh representation
+
+Each force entry above applies half of its total vector to node 10 and half to
+node 11. Do not repeat a node ID within one entry. Use separate force entries
+when the loads should be added independently.
 
 The loader validates the file structure and values. It rejects malformed JSON,
 non-object top-level data, non-list sections, missing force axes, unknown axes,
@@ -130,13 +142,15 @@ code.
 
 Engineer 2 uses this coordinate convention:
 
-- node IDs are a list of mesh node IDs
-- force vectors are `(x, y, z)` in newtons
+- node IDs are zero-based mesh indices
+- force vectors are total `(x, y, z)` loads in newtons, divided equally over the
+  unique nodes in that entry
 - displacement values are `(x, y, z)` in meters
-- `None` means “do not constrain this displacement axis”
+- omitted or `None` components mean “do not constrain this displacement axis”
 
-The mesh, material, boundary-condition, and solver teams should agree on node
-numbering before integrating their implementations.
+The numerical runner requires source STL units `m`, `mm`, or `in`; mesh-size is
+specified in those source units, and coordinates are converted to meters before
+solving.
 
 ## Running the tests
 
@@ -196,6 +210,16 @@ The `fea.solver` module provides linear tetrahedral stiffness assembly,
 prescribed-displacement solving, element/nodal stresses, reaction forces,
 nodal Von Mises stress, and `solve_mesh()` for the existing mesh, material, and
 boundary-condition objects.
+
+## Agreed numerical result format
+
+The planned runner will save a self-contained `.npz` archive containing the
+meter-normalized node coordinates (`nodes_m`), tetrahedral connectivity
+(`tetrahedra`), all five `SolverResult` arrays, nodal Von Mises stress, and a
+`metadata_json` scalar. Metadata records the format version, source STL unit and
+conversion scale, material properties, units, and stress component order
+`[xx, yy, zz, xy, yz, zx]`. The writer and runner are not implemented yet; see
+`todos.txt`.
 
 ## Repository status
 

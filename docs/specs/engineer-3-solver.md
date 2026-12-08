@@ -52,10 +52,13 @@ mesh generation into the solver.
 - Node IDs are contiguous, zero-based integers.
 - Tetrahedron node IDs are contiguous mesh IDs in the existing four-node
   tetrahedron representation.
-- Coordinates use a consistent physical length unit. The default mesh loader reports
-  source-STL units because an STL file does not encode units.
+- The run command requires STL source units `m`, `mm`, or `in` and converts mesh
+  coordinates to meters before calling the solver. Mesh-generation size values
+  remain in the selected source unit.
 - Force components use Newtons.
-- Displacement components use the mesh coordinate unit.
+- Prescribed displacement components use meters.
+- Each force entry is a total vector divided equally among its unique node IDs.
+  Duplicate IDs in one force entry are invalid; separate force entries add.
 - No axis is constrained unless explicitly listed by a displacement constraint.
 
 ## NumPy runtime contract
@@ -67,7 +70,7 @@ values must be converted to the arrays below before assembly.
 ### Mesh arrays
 
 ```python
-nodes: numpy.ndarray  # shape (n_nodes, 3), dtype float64
+nodes: numpy.ndarray  # shape (n_nodes, 3), dtype float64, coordinates in meters
 tetrahedra: numpy.ndarray  # shape (n_elements, 4), dtype int64
 ```
 
@@ -184,8 +187,9 @@ The stress and strain component order shall be:
 [xx, yy, zz, xy, yz, zx]
 ```
 
-The implementation shall use the NumPy dense stiffness matrix for the initial
-release. The public API shall remain independent of that storage choice.
+The implementation must use a stiffness representation suitable for practical
+Gmsh-generated meshes. The public API shall remain independent of that storage
+choice.
 
 ## Constitutive model
 
@@ -206,7 +210,7 @@ where `mu = E / (2*(1+nu))` and `lambda = E*nu / ((1+nu)*(1-2*nu))`.
 
 ## Solver result
 
-The initial result object shall expose NumPy arrays:
+The result object shall expose NumPy arrays:
 
 ```python
 @dataclass(frozen=True)
@@ -220,9 +224,9 @@ class SolverResult:
 
 Shapes:
 
-- `displacements`: `(n_nodes, 3)`, meters or mesh length units.
+- `displacements`: `(n_nodes, 3)`, meters.
 - `element_stresses`: `(n_elements, 6)`, in Pascals only if force and length inputs
-  are in a physically consistent SI-derived unit system.
+  use the agreed SI system (meters and Newtons).
 - `element_strains`: `(n_elements, 6)`, dimensionless engineering strain.
 - `nodal_stresses`: `(n_nodes, 6)`, averaged from connected elements using the
   team-approved averaging method.
@@ -231,6 +235,12 @@ Shapes:
 Nodal stress averaging shall be agreed by the team before implementation.
 The implementation must document and use one deterministic method, with volume-
 weighted averaging as the proposed default.
+
+The run archive shall store meter-normalized `nodes_m`, `tetrahedra`, the five
+`SolverResult` arrays, nodal Von Mises stress, and a JSON-encoded scalar
+`metadata_json`. Metadata includes format version, source STL unit and scale,
+material properties, array units, and stress component order. The agreed archive
+key and shape table is in `MESH_FORMAT.md`.
 
 For plotting, nodal Von Mises stress shall be a required derived convenience
 method or property:
@@ -348,6 +358,8 @@ The implementation shall:
 - reject repeated fixed DOFs;
 - reject node IDs outside the mesh in the convenience adapter;
 - reject force/displacement entries that have a node ID outside the mesh;
+- reject duplicate node IDs within one force entry;
+- distribute each force entry's total vector equally over its unique node IDs;
 - distinguish a singular stiffness matrix from a numerical solve failure;
 - never mutate input arrays;
 - avoid silent clipping or unrequested renormalization of results.
