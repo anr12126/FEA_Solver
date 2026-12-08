@@ -182,6 +182,31 @@ Implement the coordinated Engineer 3 solver on the assigned working branch.
 - Kept the fifth verification check blocked until Engineers 1-3 agree on it.
 - Validation: `python -m unittest discover -s tests -v` passes all 21 tests.
 
+### 2026-12-07 — Engineer 2 boundary-condition validation
+
+**User request**
+
+Start work according to the Engineer 2 assignment in `ai_engineer_prompts.md`.
+
+**AI response / outcome**
+
+- Confirmed `feature/materials-boundary-conditions` was synced with `origin/main`
+  at `bfa9569`.
+- Reproduced that duplicate node IDs in a single force entry were accepted by
+  `load_boundary_conditions()`.
+- Updated force-entry validation to reject repeated IDs both when loading JSON
+  and when constructing a `PointLoad`; separate force entries may still refer
+  to the same node.
+- Expanded the README and mesh-format guide with the mapping from generated
+  mesh-node IDs to boundary-condition `node_ids`, force/displacement units, and
+  instructions for preparing and loading the example JSON.
+- Added focused tests for duplicate IDs within one force entry, direct
+  `PointLoad` construction, and repeated IDs across distinct force entries.
+- Marked the validation/documentation task complete in `todos.txt`. The
+  numerical runner remains pending practical solver support from Engineer 3.
+- Validation: `python3 -m unittest discover -s tests -v` passes all 24 tests;
+  `git diff --check` passes.
+
 Use this format:
 
 ### YYYY-MM-DD — Short topic

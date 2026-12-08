@@ -19,6 +19,7 @@ class PointLoad:
 
     def __post_init__(self) -> None:
         _validate_node_ids(self.node_ids)
+        _validate_unique_node_ids(self.node_ids, "Force node IDs")
         _validate_vector(self.components, "Force components")
 
 
@@ -90,6 +91,11 @@ def _validate_node_ids(node_ids: tuple[int, ...]) -> None:
         raise ValueError("Node IDs must be non-negative integers")
 
 
+def _validate_unique_node_ids(node_ids: tuple[int, ...], label: str) -> None:
+    if len(node_ids) != len(set(node_ids)):
+        raise ValueError(f"{label} must be unique within an entry")
+
+
 def _validate_finite(value: float, label: str) -> None:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise ValueError(f"{label} must be numeric")
@@ -112,6 +118,8 @@ def _parse_node_ids(entry: Any, kind: str) -> tuple[int, ...]:
         raise ValueError(f"{kind.capitalize()} node IDs must be non-negative integers")
     if not node_ids:
         raise ValueError(f"A {kind} entry must include at least one node ID")
+    if kind == "force":
+        _validate_unique_node_ids(tuple(node_ids), "Force node IDs")
     return tuple(node_ids)
 
 
