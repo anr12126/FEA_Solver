@@ -2,3 +2,6 @@ gmsh>=4.15,<5
 numpy>=1.26,<3
 scipy>=1.11,<2
 matplotlib>=3.8,<4
+pyvista>=0.43.7,<1
+pyvistaqt>=0.14,<0.15
+PySide6-Essentials>=6.8,<7

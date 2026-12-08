@@ -269,6 +269,19 @@ This writes `result_stress.png` and `result_deformation.png`. The plotter reads
 `nodes_m`, `tetrahedra`, `displacements`, and `nodal_von_mises`; it does not
 re-run or recalculate the solver.
 
+## Desktop GUI
+
+Install the requirements and launch from the repository root:
+
+```bash
+./.venv/bin/python run_gui.py
+```
+
+The initial GUI slice selects an STL, sets its length unit and mesh size,
+generates a tetrahedral preview, and highlights a connected coplanar surface
+patch for a fully fixed support. Analysis inputs and deformed-result viewing
+are being added in subsequent slices.
+
 ## Engineer 3 solver specification
 
 The NumPy-based solver and verification contract is documented in
