@@ -1,12 +1,19 @@
 import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from fea.gui_viewer import (
+    SurfaceHoverPicker,
+    SurfaceViewer,
+    SurfaceViewerState,
+    _fixture_symbol,
     _point_force_arrow,
     _surface_node_normal,
     _surface_point_force_arrow,
     deformed_mesh_grid,
+    load_stl_polydata,
     nearest_mesh_node_id,
     nearest_surface_cell_id,
     surface_polydata,
@@ -71,6 +78,208 @@ class GuiViewerTests(unittest.TestCase):
         self.assertTrue(np.allclose(grid.points[1], (1.02, 0.0, 0.0)))
         self.assertEqual(0.01, grid.point_data["displacement_magnitude_m"][1])
 
+    def test_deformed_mesh_grid_stores_von_mises_stress_when_provided(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        displacements = np.zeros((4, 3))
+        stresses = np.array([10_000_000.0, 20_000_000.0, 30_000_000.0, 40_000_000.0])
+
+        grid = deformed_mesh_grid(
+            mesh,
+            displacements,
+            1.0,
+            nodal_von_mises=stresses,
+            nodal_shear_force=np.array([1.0, 2.0, 3.0, 4.0]),
+            nodal_bending_moment=np.array([5.0, 6.0, 7.0, 8.0]),
+        )
+
+        self.assertTrue(np.allclose(grid.point_data["von_mises_stress_mpa"], [10.0, 20.0, 30.0, 40.0]))
+        self.assertTrue(np.allclose(grid.point_data["shear_force_n"], [1.0, 2.0, 3.0, 4.0]))
+        self.assertTrue(np.allclose(grid.point_data["bending_moment_nm"], [5.0, 6.0, 7.0, 8.0]))
+        with self.assertRaisesRegex(ValueError, "nodal_von_mises"):
+            deformed_mesh_grid(mesh, displacements, 1.0, nodal_von_mises=np.array([1.0]))
+
+    def test_load_stl_polydata_reads_real_stl_and_rejects_missing_file(self) -> None:
+        stl_path = Path(__file__).resolve().parents[1] / "Simple_Beam.STL"
+        surface = load_stl_polydata(stl_path)
+
+        self.assertGreater(surface.n_points, 0)
+        self.assertGreater(surface.n_cells, 0)
+        with self.assertRaisesRegex(ValueError, "STL file not found"):
+            load_stl_polydata("does-not-exist.stl")
+
+    def test_render_deformed_mesh_switches_between_displacement_and_stress(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        faces = boundary_faces(mesh)
+        state = SurfaceViewerState(
+            mesh=mesh,
+            surface=surface_polydata(mesh, faces),
+            surface_faces=faces,
+            fixed_region=None,
+            selected_pressure_region=None,
+            hovered_surface_region=None,
+            hovered_point_node=None,
+            point_forces=(),
+            pressures=(),
+            point_force_preview=None,
+            pressure_preview=None,
+            dark_mode=True,
+        )
+        plotter = Mock()
+        plotter.actors = {}
+        viewer = SurfaceViewer(plotter)
+        displacements = np.zeros((4, 3))
+        stresses = np.array([1.0, 2.0, 3.0, 4.0])
+
+        viewer.render_deformed_mesh(
+            mesh,
+            displacements,
+            1.0,
+            state,
+            nodal_von_mises=stresses,
+            display_field="stress",
+        )
+
+        kwargs = plotter.add_mesh.call_args.kwargs
+        self.assertEqual("von_mises_stress_mpa", kwargs["scalars"])
+        self.assertEqual("Von Mises stress (MPa)", kwargs["scalar_bar_args"]["title"])
+        self.assertEqual("#e6edf7", kwargs["scalar_bar_args"]["color"])
+
+        viewer.render_deformed_mesh(
+            mesh,
+            displacements,
+            1.0,
+            state,
+            nodal_von_mises=stresses,
+            display_field="displacement",
+        )
+        kwargs = plotter.add_mesh.call_args.kwargs
+        self.assertEqual("displacement_magnitude_m", kwargs["scalars"])
+        self.assertEqual("Displacement (m)", kwargs["scalar_bar_args"]["title"])
+        self.assertEqual("#e6edf7", kwargs["scalar_bar_args"]["color"])
+
+        viewer.render_deformed_mesh(
+            mesh,
+            displacements,
+            1.0,
+            state,
+            nodal_shear_force=np.array([1.0, 2.0, 3.0, 4.0]),
+            display_field="shear_force",
+        )
+        kwargs = plotter.add_mesh.call_args.kwargs
+        self.assertEqual("shear_force_n", kwargs["scalars"])
+        self.assertEqual("Shear force (N)", kwargs["scalar_bar_args"]["title"])
+
+        viewer.render_deformed_mesh(
+            mesh,
+            displacements,
+            1.0,
+            state,
+            nodal_bending_moment=np.array([5.0, 6.0, 7.0, 8.0]),
+            display_field="bending_moment",
+        )
+        kwargs = plotter.add_mesh.call_args.kwargs
+        self.assertEqual("bending_moment_nm", kwargs["scalars"])
+        self.assertEqual("Bending moment (N*m)", kwargs["scalar_bar_args"]["title"])
+
+    def test_fixture_symbol_sits_outside_fixed_surface_and_renders_anchors(self) -> None:
+        symbol = _fixture_symbol(
+            np.zeros(3),
+            np.array((-1.0, 0.0, 0.0)),
+            0.5,
+            0.05,
+        )
+        self.assertLess(symbol.bounds[1], 0.0)
+
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        faces = boundary_faces(mesh)
+        fixed_region = select_coplanar_region(mesh, 0)
+        state = SurfaceViewerState(
+            mesh=mesh,
+            surface=surface_polydata(mesh, faces),
+            surface_faces=faces,
+            fixed_region=fixed_region,
+            selected_pressure_region=None,
+            hovered_surface_region=None,
+            hovered_point_node=None,
+            point_forces=(),
+            pressures=(),
+            point_force_preview=None,
+            pressure_preview=None,
+            dark_mode=True,
+        )
+        plotter = Mock()
+        plotter.actors = {}
+        viewer = SurfaceViewer(plotter)
+
+        viewer.render_surface(state)
+
+        added_names = [call.kwargs.get("name") for call in plotter.add_mesh.call_args_list]
+        self.assertIn("fixture-symbol-0", added_names)
+
+    def test_renders_multiple_fixed_regions_with_distinct_fixture_symbols(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        faces = boundary_faces(mesh)
+        region_a = select_coplanar_region(mesh, 0)
+        region_b = select_coplanar_region(mesh, 1)
+        state = SurfaceViewerState(
+            mesh=mesh,
+            surface=surface_polydata(mesh, faces),
+            surface_faces=faces,
+            fixed_region=region_a,
+            selected_pressure_region=None,
+            hovered_surface_region=None,
+            hovered_point_node=None,
+            point_forces=(),
+            pressures=(),
+            point_force_preview=None,
+            pressure_preview=None,
+            dark_mode=True,
+            fixed_regions=(region_a, region_b),
+        )
+        plotter = Mock()
+        plotter.actors = {}
+        viewer = SurfaceViewer(plotter)
+
+        viewer.render_surface(state)
+
+        added_names = [call.kwargs.get("name") for call in plotter.add_mesh.call_args_list]
+        self.assertIn("fixture-symbol-0", added_names)
+        self.assertIn("fixture-1-symbol-0", added_names)
+        self.assertEqual(1, state.surface.cell_data["selection_state"][region_a.cell_ids[0]])
+        self.assertEqual(1, state.surface.cell_data["selection_state"][region_b.cell_ids[0]])
+
     def test_point_force_arrow_starts_at_node_and_follows_force_vector(self) -> None:
         arrow = _point_force_arrow(
             np.array((1.0, 2.0, 3.0)),
@@ -119,6 +328,58 @@ class GuiViewerTests(unittest.TestCase):
         self.assertEqual(3, nearest_mesh_node_id(mesh, np.array((0.0, 0.0, 1.0))))
         with self.assertRaisesRegex(ValueError, "does not match"):
             nearest_mesh_node_id(mesh, np.array((0.2, 0.2, 0.2)))
+
+    def test_point_hover_picker_reports_the_picked_boundary_node(self) -> None:
+        plotter = Mock()
+        plotter.actors = {"boundary-surface": object()}
+        plotter.iren.add_observer.return_value = 17
+        point_picker = Mock()
+        point_picker.GetPointId.return_value = 3
+        on_hover = Mock()
+        interactor = Mock()
+        interactor.GetEventPosition.return_value = (20, 40)
+        hover_picker = SurfaceHoverPicker(plotter)
+
+        with patch("fea.gui_viewer.vtkPointPicker", return_value=point_picker):
+            hover_picker.start_point_hover(on_hover)
+            hover_picker._on_mouse_move(interactor, "MouseMoveEvent")
+
+        point_picker.SetTolerance.assert_called_once_with(0.025)
+        point_picker.Pick.assert_called_once_with(20, 40, 0.0, plotter.renderer)
+        on_hover.assert_called_once_with(3)
+        plotter.iren.remove_observer.assert_not_called()
+        hover_picker.stop()
+        plotter.iren.remove_observer.assert_called_once_with(17)
+
+    def test_hovered_point_marker_is_added_and_removed(self) -> None:
+        plotter = Mock()
+        plotter.actors = {}
+        viewer = SurfaceViewer(plotter)
+        node_positions = np.array(((0.0, 0.0, 0.0), (1.0, 2.0, 3.0)))
+
+        viewer.update_hovered_point_node(node_positions, 1, dark_mode=True)
+
+        self.assertEqual(1, plotter.add_points.call_count)
+        marker_points, marker_options = plotter.add_points.call_args
+        self.assertTrue(np.array_equal(marker_points[0], node_positions[1:2]))
+        self.assertEqual(
+            {
+                "color": "#67e8f9",
+                "point_size": 20,
+                "render_points_as_spheres": True,
+                "pickable": False,
+                "name": "hovered-point-node",
+            },
+            marker_options,
+        )
+
+        plotter.actors = {"hovered-point-node": object()}
+        viewer.update_hovered_point_node(node_positions, None, dark_mode=True)
+
+        plotter.remove_actor.assert_called_once_with(
+            "hovered-point-node",
+            render=False,
+        )
 
 
 if __name__ == "__main__":

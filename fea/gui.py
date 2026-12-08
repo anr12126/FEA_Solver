@@ -7,6 +7,7 @@ import signal
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 os.environ.setdefault("QT_API", "pyside6")
 
@@ -16,33 +17,40 @@ from PySide6 import QtCore, QtWidgets
 from pyvistaqt import QtInteractor
 
 from .gui_model import (
+    FixedSupportInput,
     PointForceInput,
     SurfacePressureInput,
     build_boundary_conditions,
     custom_material,
 )
-from .gui_theme import apply_professional_theme
+from .gui_theme import (
+    DEFAULT_THEME_ID,
+    THEME_PALETTES,
+    apply_professional_theme,
+    get_theme_palette,
+)
 from .gui_workers import _AnalysisWorker, _MeshWorker, _SaveResultsWorker
 from .gui_viewer import (
     SurfaceViewer,
     SurfaceViewerState,
     deformed_mesh_grid,
+    load_stl_polydata,
     nearest_mesh_node_id,
     nearest_surface_cell_id,
+    reset_camera_y_up,
     surface_polydata,
 )
 from .materials import get_material
 from .meshing import Mesh
-from .runner import AnalysisOutput
+from .runner import AnalysisOutput, nodal_shear_and_bending_moment
 from .surface_selection import SurfaceRegion, SurfaceRegionSelector
 from .units import modulus_to_pascals
 
 
 @dataclass(frozen=True)
-class _LoadEntry:
+class _FixtureEntry:
     label: str
-    pressure: SurfacePressureInput | None = None
-    point_force: PointForceInput | None = None
+    support: FixedSupportInput
 
 
 class _TrimmedDoubleSpinBox(QtWidgets.QDoubleSpinBox):
@@ -65,34 +73,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self._workspace_root = Path(__file__).resolve().parents[1]
 
         self._mesh: Mesh | None = None
+        self._stl_surface: pv.PolyData | None = None
+        self._stl_preview_path: Path | None = None
         self._surface: pv.PolyData | None = None
         self._surface_faces: tuple[tuple[int, int, int], ...] = ()
         self._surface_region_selector: SurfaceRegionSelector | None = None
         self._mesh_source_path: Path | None = None
         self._mesh_source_unit: str | None = None
         self._mesh_source_size: float | None = None
-        self._fixed_region: SurfaceRegion | None = None
+        self._fixed_entries: list[_FixtureEntry] = []
+        self._editing_fixture_index: int | None = None
+        self._editing_fixture_region: SurfaceRegion | None = None
         self._selected_pressure_region: SurfaceRegion | None = None
         self._pressure_preview_active = False
+        self._pressure_entries: list[SurfacePressureInput] = []
+        self._editing_pressure_index: int | None = None
         self._selected_point_node: int | None = None
-        self._load_entries: list[_LoadEntry] = []
+        self._point_force_entries: list[PointForceInput] = []
+        self._editing_point_force_index: int | None = None
         self._worker: _MeshWorker | None = None
         self._analysis_worker: _AnalysisWorker | None = None
         self._save_worker: _SaveResultsWorker | None = None
         self._analysis_output: AnalysisOutput | None = None
         self._active_pick_kind: str | None = None
-        self._hovered_fixed_region: SurfaceRegion | None = None
+        self._hovered_surface_region: SurfaceRegion | None = None
+        self._hovered_point_node: int | None = None
         self._hover_region_cache: dict[int, SurfaceRegion] = {}
         self._thread_pool = QtCore.QThreadPool.globalInstance()
         self._picking_enabled = False
         self._updating_material_fields = False
         self._updating_point_force_fields = False
-        self._dark_mode = True
+        self._theme_id = DEFAULT_THEME_ID
 
         self._build_widgets()
         self._viewer = SurfaceViewer(self.plotter)
-        apply_professional_theme(self, dark_mode=self._dark_mode)
+        apply_professional_theme(self, self._theme_id)
         self._connect_signals()
+        self._refresh_stl_preview(update_status=False)
+
+    @property
+    def _dark_mode(self) -> bool:
+        return get_theme_palette(self._theme_id).is_dark
 
     def _build_widgets(self) -> None:
         container = QtWidgets.QWidget()
@@ -128,14 +149,21 @@ class MainWindow(QtWidgets.QMainWindow):
         brand_copy_layout.addWidget(app_subtitle)
         header_layout.addWidget(brand_copy)
         header_layout.addStretch(1)
-        self._theme_toggle = QtWidgets.QPushButton(
-            "Light mode" if self._dark_mode else "Dark mode"
-        )
-        self._theme_toggle.setObjectName("themeToggle")
-        self._theme_toggle.setCheckable(True)
-        self._theme_toggle.setChecked(self._dark_mode)
+        theme_label = QtWidgets.QLabel("Theme:")
+        theme_label.setObjectName("themeLabel")
         header_layout.addWidget(
-            self._theme_toggle,
+            theme_label,
+            alignment=QtCore.Qt.AlignmentFlag.AlignVCenter,
+        )
+        self._theme_selector = QtWidgets.QComboBox()
+        self._theme_selector.setObjectName("themeSelector")
+        for palette in THEME_PALETTES:
+            self._theme_selector.addItem(palette.label, palette.theme_id)
+        self._theme_selector.setCurrentIndex(
+            self._theme_selector.findData(self._theme_id)
+        )
+        header_layout.addWidget(
+            self._theme_selector,
             alignment=QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
         header_badge = QtWidgets.QLabel("LINEAR STATIC")
@@ -150,8 +178,8 @@ class MainWindow(QtWidgets.QMainWindow):
         body_layout.setSpacing(16)
         controls = QtWidgets.QWidget()
         controls.setObjectName("sidebar")
-        controls.setMinimumWidth(326)
-        controls.setMaximumWidth(390)
+        controls.setMinimumWidth(440)
+        controls.setMaximumWidth(488)
         controls_layout = QtWidgets.QVBoxLayout(controls)
         controls_layout.setContentsMargins(2, 2, 6, 2)
         controls_layout.setSpacing(12)
@@ -189,8 +217,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._cancel_mesh_button = QtWidgets.QPushButton("Cancel")
         self._cancel_mesh_button.setObjectName("cancelAction")
         self._cancel_mesh_button.setEnabled(False)
-        mesh_button_row.addWidget(self._mesh_button)
-        mesh_button_row.addWidget(self._cancel_mesh_button)
+        mesh_button_row.addWidget(self._mesh_button, stretch=2)
+        mesh_button_row.addWidget(self._cancel_mesh_button, stretch=1)
         controls_layout.addWidget(file_group)
         controls_layout.addLayout(mesh_button_row)
 
@@ -204,12 +232,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._youngs_modulus.setValue(200.0)
         self._modulus_unit = QtWidgets.QComboBox()
         self._modulus_unit.addItems(("GPa", "MPa", "Pa", "psi", "ksi"))
+        self._modulus_unit.setSizePolicy(
+            QtWidgets.QSizePolicy.Policy.Minimum,
+            QtWidgets.QSizePolicy.Policy.Fixed,
+        )
         self._poisson_ratio = _TrimmedDoubleSpinBox()
         self._poisson_ratio.setRange(-0.999999, 0.499999)
         self._poisson_ratio.setDecimals(6)
         self._poisson_ratio.setValue(0.3)
         modulus_row = QtWidgets.QHBoxLayout()
-        modulus_row.addWidget(self._youngs_modulus)
+        modulus_row.addWidget(self._youngs_modulus, stretch=1)
         modulus_row.addWidget(self._modulus_unit)
         self._custom_material_form = QtWidgets.QWidget()
         custom_form_layout = QtWidgets.QFormLayout(self._custom_material_form)
@@ -221,18 +253,44 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_layout.addWidget(material_group)
 
         selection_group = QtWidgets.QGroupBox("Fixed support")
+        selection_group.setObjectName("fixedSupportSection")
         selection_layout = QtWidgets.QVBoxLayout(selection_group)
-        self._select_surface_button = QtWidgets.QPushButton("Select planar surface")
+        self._select_surface_button = QtWidgets.QPushButton("Add fixed surface")
         self._select_surface_button.setEnabled(False)
+
+        axes_row = QtWidgets.QHBoxLayout()
+        axes_label = QtWidgets.QLabel("Fixed axes:")
+        self._fix_axes: dict[str, QtWidgets.QCheckBox] = {}
+        axes_row.addWidget(axes_label)
+        for axis in ("X", "Y", "Z"):
+            checkbox = QtWidgets.QCheckBox(axis)
+            checkbox.setChecked(True)
+            self._fix_axes[axis.lower()] = checkbox
+            axes_row.addWidget(checkbox)
+        axes_row.addStretch(1)
+
         self._selection_status = QtWidgets.QLabel("No fixed surface selected")
         self._selection_status.setWordWrap(True)
+        fixture_edit_row = QtWidgets.QHBoxLayout()
+        self._save_fixture_button = QtWidgets.QPushButton("Save fixture")
+        self._save_fixture_button.setVisible(False)
+        self._cancel_fixture_edit_button = QtWidgets.QPushButton("Cancel edit")
+        self._cancel_fixture_edit_button.setVisible(False)
+        fixture_edit_row.addWidget(self._save_fixture_button, stretch=2)
+        fixture_edit_row.addWidget(self._cancel_fixture_edit_button, stretch=1)
+
+        selection_layout.addWidget(self._select_surface_button)
+        selection_layout.addLayout(axes_row)
+        selection_layout.addWidget(self._selection_status)
+        selection_layout.addLayout(fixture_edit_row)
+        self._fixed_list, self._edit_fixture_button, self._remove_fixture_button = (
+            self._build_entry_list_controls(selection_layout, max_height=84)
+        )
         self._selection_instructions = QtWidgets.QLabel(
-            "Pick one triangle on a planar surface. Connected coplanar triangles "
-            "are grouped and fully fixed in X, Y, and Z."
+            "Pick a planar surface to constrain the checked axes (X, Y, Z). "
+            "Select an entry to edit its surface or axes."
         )
         self._selection_instructions.setWordWrap(True)
-        selection_layout.addWidget(self._select_surface_button)
-        selection_layout.addWidget(self._selection_status)
         selection_layout.addWidget(self._selection_instructions)
         controls_layout.addWidget(selection_group)
 
@@ -242,27 +300,47 @@ class MainWindow(QtWidgets.QMainWindow):
         self._select_pressure_button = QtWidgets.QPushButton("Pick pressure surface")
         self._select_pressure_button.setEnabled(False)
         pressure_instructions = QtWidgets.QLabel(
-            "Positive pressure follows the surface's outward normal; negative "
-            "pressure reverses it."
+            "Positive magnitude follows the outward normal or positive axis; "
+            "negative magnitude reverses it."
         )
         pressure_instructions.setWordWrap(True)
         self._pressure_selection_status = QtWidgets.QLabel("No pressure surface picked")
         self._pressure_selection_status.setWordWrap(True)
+        pressure_direction_row = QtWidgets.QHBoxLayout()
+        pressure_direction_label = QtWidgets.QLabel("Direction:")
+        self._pressure_direction = QtWidgets.QComboBox()
+        self._pressure_direction.addItem("Normal to surface", "normal")
+        self._pressure_direction.addItem("X axis", "x")
+        self._pressure_direction.addItem("Y axis", "y")
+        self._pressure_direction.addItem("Z axis", "z")
+        pressure_direction_row.addWidget(pressure_direction_label)
+        pressure_direction_row.addWidget(self._pressure_direction, stretch=1)
         pressure_row = QtWidgets.QHBoxLayout()
         self._pressure_value = _TrimmedDoubleSpinBox()
         self._pressure_value.setRange(-1e15, 1e15)
         self._pressure_value.setDecimals(6)
         self._pressure_unit = QtWidgets.QComboBox()
         self._pressure_unit.addItems(("MPa", "kPa", "Pa", "psi"))
-        pressure_row.addWidget(self._pressure_value)
+        pressure_row.addWidget(self._pressure_value, stretch=1)
         pressure_row.addWidget(self._pressure_unit)
+        pressure_action_row = QtWidgets.QHBoxLayout()
         self._add_pressure_button = QtWidgets.QPushButton("Add normal pressure")
         self._add_pressure_button.setEnabled(False)
+        self._cancel_pressure_edit_button = QtWidgets.QPushButton("Cancel edit")
+        self._cancel_pressure_edit_button.setVisible(False)
+        pressure_action_row.addWidget(self._add_pressure_button, stretch=2)
+        pressure_action_row.addWidget(self._cancel_pressure_edit_button, stretch=1)
         pressure_layout.addWidget(self._select_pressure_button)
         pressure_layout.addWidget(pressure_instructions)
         pressure_layout.addWidget(self._pressure_selection_status)
+        pressure_layout.addLayout(pressure_direction_row)
         pressure_layout.addLayout(pressure_row)
-        pressure_layout.addWidget(self._add_pressure_button)
+        pressure_layout.addLayout(pressure_action_row)
+        (
+            self._pressure_list,
+            self._edit_pressure_button,
+            self._remove_pressure_button,
+        ) = self._build_entry_list_controls(pressure_layout, max_height=96)
         controls_layout.addWidget(pressure_group)
 
         point_load_group = QtWidgets.QGroupBox("Point load")
@@ -283,8 +361,13 @@ class MainWindow(QtWidgets.QMainWindow):
         self._force_unit = QtWidgets.QComboBox()
         self._force_unit.addItems(("N", "kN", "lbf"))
         force_form.addRow("Force unit:", self._force_unit)
+        point_action_row = QtWidgets.QHBoxLayout()
         self._add_point_force_button = QtWidgets.QPushButton("Add point force")
         self._add_point_force_button.setEnabled(False)
+        self._cancel_point_edit_button = QtWidgets.QPushButton("Cancel edit")
+        self._cancel_point_edit_button.setVisible(False)
+        point_action_row.addWidget(self._add_point_force_button, stretch=2)
+        point_action_row.addWidget(self._cancel_point_edit_button, stretch=1)
         self._point_force_preview_status = QtWidgets.QLabel(
             "Pick a node and enter a nonzero force to preview it."
         )
@@ -294,30 +377,38 @@ class MainWindow(QtWidgets.QMainWindow):
         point_load_layout.addWidget(self._point_selection_status)
         point_load_layout.addLayout(force_form)
         point_load_layout.addWidget(self._point_force_preview_status)
-        point_load_layout.addWidget(self._add_point_force_button)
+        point_load_layout.addLayout(point_action_row)
+        (
+            self._point_force_list,
+            self._edit_point_force_button,
+            self._remove_point_force_button,
+        ) = self._build_entry_list_controls(point_load_layout, max_height=96)
         controls_layout.addWidget(point_load_group)
 
-        applied_loads_group = QtWidgets.QGroupBox("Applied loads")
-        applied_loads_group.setObjectName("appliedLoadsSection")
-        applied_loads_layout = QtWidgets.QVBoxLayout(applied_loads_group)
-        self._load_list = QtWidgets.QListWidget()
-        self._load_list.setMaximumHeight(120)
-        self._remove_load_button = QtWidgets.QPushButton("Remove selected load")
-        self._remove_load_button.setEnabled(False)
-        applied_loads_layout.addWidget(self._load_list)
-        applied_loads_layout.addWidget(self._remove_load_button)
-        controls_layout.addWidget(applied_loads_group)
+        self._reset_boundaries_button = QtWidgets.QPushButton(
+            "Reset all loads && fixtures"
+        )
+        self._reset_boundaries_button.setObjectName("cancelAction")
+        self._reset_boundaries_button.setEnabled(False)
+        controls_layout.addWidget(self._reset_boundaries_button)
 
         self._run_button = QtWidgets.QPushButton("Run analysis")
         self._run_button.setObjectName("primaryAction")
         self._run_button.setEnabled(False)
         controls_layout.addWidget(self._run_button)
 
-        deformation_group = QtWidgets.QGroupBox("Deformed mesh")
+        deformation_group = QtWidgets.QGroupBox("Results")
         deformation_layout = QtWidgets.QFormLayout(deformation_group)
+        self._result_field = QtWidgets.QComboBox()
+        self._result_field.addItem("Displacement (m)", "displacement")
+        self._result_field.addItem("Von Mises stress (MPa)", "stress")
+        self._result_field.addItem("Shear force (N)", "shear_force")
+        self._result_field.addItem("Bending moment (N*m)", "bending_moment")
+        self._result_field.setEnabled(False)
+        deformation_layout.addRow("Color field:", self._result_field)
         self._deformation_scale = _TrimmedDoubleSpinBox()
-        self._deformation_scale.setRange(0.1, 1_000_000.0)
-        self._deformation_scale.setDecimals(1)
+        self._deformation_scale.setRange(1e-6, 1_000_000.0)
+        self._deformation_scale.setDecimals(6)
         self._deformation_scale.setValue(1.0)
         self._deformation_scale.setEnabled(False)
         deformation_layout.addRow("Display exaggeration:", self._deformation_scale)
@@ -332,8 +423,8 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_scroll = QtWidgets.QScrollArea()
         controls_scroll.setWidgetResizable(True)
         controls_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        controls_scroll.setMinimumWidth(326)
-        controls_scroll.setMaximumWidth(406)
+        controls_scroll.setMinimumWidth(458)
+        controls_scroll.setMaximumWidth(506)
         controls_scroll.setWidget(controls)
 
         viewer_frame = QtWidgets.QFrame()
@@ -366,9 +457,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         viewer_layout.addWidget(viewer_toolbar)
         self.plotter = QtInteractor(viewer_frame)
-        self.plotter.set_background(
-            "#151b26" if self._dark_mode else "#f5f7fb"
-        )
+        self.plotter.set_background(get_theme_palette(self._theme_id).viewer_bg)
+        self.plotter.camera.up = (0.0, 1.0, 0.0)
         self._add_orientation_axes()
         viewer_layout.addWidget(self.plotter.interactor, stretch=1)
         body_layout.addWidget(controls_scroll)
@@ -407,11 +497,35 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mesh_button.clicked.connect(self._generate_preview_mesh)
         self._cancel_mesh_button.clicked.connect(self._cancel_mesh_generation)
         self._select_surface_button.clicked.connect(self._pick_fixed_surface)
+        self._save_fixture_button.clicked.connect(self._save_edited_fixture)
+        self._cancel_fixture_edit_button.clicked.connect(self._cancel_fixture_edit)
+        for checkbox in self._fix_axes.values():
+            checkbox.toggled.connect(lambda _checked: self._update_fixture_controls())
+        self._edit_fixture_button.clicked.connect(self._edit_selected_fixture)
+        self._remove_fixture_button.clicked.connect(self._remove_selected_fixture)
+        self._fixed_list.itemDoubleClicked.connect(
+            lambda _item: self._edit_selected_fixture()
+        )
         self._select_pressure_button.clicked.connect(self._pick_pressure_surface)
         self._select_point_button.clicked.connect(self._pick_point_node)
         self._add_pressure_button.clicked.connect(self._add_pressure)
+        self._cancel_pressure_edit_button.clicked.connect(self._cancel_pressure_edit)
+        self._edit_pressure_button.clicked.connect(self._edit_selected_pressure)
+        self._remove_pressure_button.clicked.connect(self._remove_selected_pressure)
+        self._pressure_list.itemDoubleClicked.connect(
+            lambda _item: self._edit_selected_pressure()
+        )
         self._add_point_force_button.clicked.connect(self._add_point_force)
+        self._cancel_point_edit_button.clicked.connect(self._cancel_point_edit)
+        self._edit_point_force_button.clicked.connect(self._edit_selected_point_force)
+        self._remove_point_force_button.clicked.connect(self._remove_selected_point_force)
+        self._point_force_list.itemDoubleClicked.connect(
+            lambda _item: self._edit_selected_point_force()
+        )
         self._save_results_button.clicked.connect(self._save_results)
+        self._pressure_direction.currentIndexChanged.connect(
+            self._on_pressure_direction_changed
+        )
         self._pressure_value.valueChanged.connect(self._on_pressure_preview_changed)
         self._pressure_unit.currentTextChanged.connect(
             self._on_pressure_preview_changed
@@ -421,27 +535,37 @@ class MainWindow(QtWidgets.QMainWindow):
         self._force_unit.currentTextChanged.connect(
             self._on_point_force_preview_changed
         )
-        self._remove_load_button.clicked.connect(self._remove_selected_load)
+        self._reset_boundaries_button.clicked.connect(
+            self._reset_all_loads_and_fixtures
+        )
         self._run_button.clicked.connect(self._run_analysis)
-        self._theme_toggle.toggled.connect(self._set_dark_mode)
+        self._theme_selector.currentIndexChanged.connect(self._on_theme_changed)
         self._material.currentTextChanged.connect(self._update_material_controls)
         self._modulus_unit.currentTextChanged.connect(self._on_modulus_unit_changed)
         self._youngs_modulus.valueChanged.connect(self._on_material_property_edited)
         self._poisson_ratio.valueChanged.connect(self._on_material_property_edited)
+        self._result_field.currentIndexChanged.connect(self._on_result_field_changed)
         self._deformation_scale.valueChanged.connect(self._render_deformed_mesh)
         self._displayed_modulus_unit = self._modulus_unit.currentText()
         self._update_material_controls(self._material.currentText())
 
-    @QtCore.Slot(bool)
-    def _set_dark_mode(self, dark_mode: bool) -> None:
-        if self._dark_mode == dark_mode:
+    @QtCore.Slot(int)
+    def _on_theme_changed(self, _index: int) -> None:
+        theme_id = self._theme_selector.currentData()
+        if isinstance(theme_id, str):
+            self._set_theme(theme_id)
+
+    def _set_theme(self, theme_id: str) -> None:
+        if self._theme_id == theme_id:
             return
-        self._dark_mode = dark_mode
-        self._theme_toggle.setText("Light mode" if dark_mode else "Dark mode")
-        apply_professional_theme(self, dark_mode=dark_mode)
-        self.plotter.set_background(
-            "#151b26" if dark_mode else "#f5f7fb"
-        )
+        palette = apply_professional_theme(self, theme_id)
+        self._theme_id = palette.theme_id
+        selector_index = self._theme_selector.findData(palette.theme_id)
+        if selector_index >= 0 and self._theme_selector.currentIndex() != selector_index:
+            self._theme_selector.blockSignals(True)
+            self._theme_selector.setCurrentIndex(selector_index)
+            self._theme_selector.blockSignals(False)
+        self.plotter.set_background(palette.viewer_bg)
         self._style_orientation_axes()
 
         if self._analysis_output is not None:
@@ -452,6 +576,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._render_surface()
             if active_pick_kind is not None:
                 self._toggle_picking(active_pick_kind)
+        elif self._stl_surface is not None:
+            self._render_stl_preview()
 
     @QtCore.Slot()
     def _browse_for_stl(self) -> None:
@@ -463,7 +589,8 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         if selected_path:
             self._stl_path.setText(selected_path)
-            self._status.setText("STL selected. Generate a preview mesh to continue.")
+            if self._stl_surface is not None:
+                self._status.setText("STL selected. Generate a preview mesh to continue.")
 
     def _on_mesh_inputs_changed(self, *_: object) -> None:
         if self._mesh is not None:
@@ -471,9 +598,286 @@ class MainWindow(QtWidgets.QMainWindow):
             self._status.setText(
                 "Mesh inputs changed. Generate a new preview before continuing."
             )
+            return
+        self._refresh_stl_preview(update_status=False)
+
+    def _refresh_stl_preview(self, *, update_status: bool = True) -> None:
+        raw_path = self._stl_path.text().strip()
+        if not raw_path:
+            if self._stl_surface is not None or self._stl_preview_path is not None:
+                self._stl_surface = None
+                self._stl_preview_path = None
+                self._clear_viewer()
+            return
+
+        stl_path = Path(raw_path).expanduser()
+        if self._stl_preview_path == stl_path and self._stl_surface is not None:
+            return
+        if not stl_path.is_file():
+            if self._stl_surface is not None or self._stl_preview_path is not None:
+                self._stl_surface = None
+                self._stl_preview_path = None
+                self._clear_viewer()
+            return
+
+        try:
+            stl_surface = load_stl_polydata(stl_path)
+        except ValueError as exc:
+            self._stl_surface = None
+            self._stl_preview_path = None
+            self._clear_viewer()
+            if update_status:
+                self._status.setText(f"Could not preview STL: {exc}")
+            return
+
+        self._stl_surface = stl_surface
+        self._stl_preview_path = stl_path
+        if self._surface is None and self._analysis_output is None:
+            self._render_stl_preview(reset_camera=True)
+
+    def _render_stl_preview(self, *, reset_camera: bool = False) -> None:
+        if self._stl_surface is None:
+            return
+        self._clear_viewer()
+        self._viewer.render_stl(self._stl_surface, dark_mode=self._dark_mode)
+        if reset_camera:
+            reset_camera_y_up(self.plotter)
+
+    def _selected_fixed_axes(self) -> tuple[bool, bool, bool]:
+        return (
+            self._fix_axes["x"].isChecked(),
+            self._fix_axes["y"].isChecked(),
+            self._fix_axes["z"].isChecked(),
+        )
+
+    @staticmethod
+    def _format_axes(axes: tuple[bool, bool, bool]) -> str:
+        labels = [name for name, fixed in zip(("X", "Y", "Z"), axes) if fixed]
+        return ", ".join(labels) if labels else "none"
+
+    def _format_fixture_label(self, support: FixedSupportInput) -> str:
+        return (
+            f"Fixed ({self._format_axes(support.axes)}): "
+            f"{len(support.region.node_ids):,} nodes"
+        )
+
+    @property
+    def _fixed_region(self) -> SurfaceRegion | None:
+        return self._fixed_entries[0].support.region if self._fixed_entries else None
+
+    @_fixed_region.setter
+    def _fixed_region(self, value: SurfaceRegion | None) -> None:
+        self._fixed_entries.clear()
+        self._fixed_list.clear()
+        self._editing_fixture_index = None
+        self._editing_fixture_region = None
+        if value is not None:
+            support = FixedSupportInput(
+                region=value,
+                axes=self._selected_fixed_axes(),
+            )
+            entry = _FixtureEntry(
+                label=self._format_fixture_label(support),
+                support=support,
+            )
+            self._fixed_entries.append(entry)
+            self._fixed_list.addItem(entry.label)
+        self._update_fixture_controls()
+
+    def _update_fixture_controls(self) -> None:
+        has_fixtures = bool(self._fixed_entries)
+        editing = self._editing_fixture_index is not None
+        self._edit_fixture_button.setEnabled(has_fixtures and not editing)
+        self._remove_fixture_button.setEnabled(has_fixtures)
+        self._save_fixture_button.setVisible(editing)
+        self._save_fixture_button.setEnabled(
+            editing and self._editing_fixture_region is not None
+        )
+        self._cancel_fixture_edit_button.setVisible(editing)
+        self._cancel_fixture_edit_button.setEnabled(editing)
+        if not self._picking_enabled or self._active_pick_kind != "fixed":
+            self._select_surface_button.setText(
+                "Re-pick fixture surface" if editing else "Add fixed surface"
+            )
+        if editing and self._editing_fixture_region is not None:
+            region = self._editing_fixture_region
+            self._selection_status.setText(
+                f"Editing fixture: {len(region.node_ids):,} nodes "
+                f"({self._format_axes(self._selected_fixed_axes())})."
+            )
+        elif has_fixtures:
+            total_nodes = len(
+                {
+                    node_id
+                    for entry in self._fixed_entries
+                    for node_id in entry.support.region.node_ids
+                }
+            )
+            self._selection_status.setText(
+                f"{len(self._fixed_entries)} fixed support(s), "
+                f"{total_nodes:,} unique node(s)."
+            )
+        else:
+            self._selection_status.setText("No fixed surface selected")
+
+    @staticmethod
+    def _build_entry_list_controls(
+        parent_layout: QtWidgets.QVBoxLayout,
+        *,
+        max_height: int,
+    ) -> tuple[QtWidgets.QListWidget, QtWidgets.QPushButton, QtWidgets.QPushButton]:
+        list_widget = QtWidgets.QListWidget()
+        list_widget.setMaximumHeight(max_height)
+        list_widget.setWordWrap(True)
+        list_widget.setTextElideMode(QtCore.Qt.TextElideMode.ElideNone)
+        action_row = QtWidgets.QHBoxLayout()
+        edit_button = QtWidgets.QPushButton("Edit selected")
+        edit_button.setEnabled(False)
+        remove_button = QtWidgets.QPushButton("Remove selected")
+        remove_button.setEnabled(False)
+        action_row.addWidget(edit_button)
+        action_row.addWidget(remove_button)
+        parent_layout.addWidget(list_widget)
+        parent_layout.addLayout(action_row)
+        return list_widget, edit_button, remove_button
+
+    @staticmethod
+    def _pop_selected_entry(
+        list_widget: QtWidgets.QListWidget,
+        entries: list[Any],
+        editing_index: int | None,
+    ) -> tuple[Any, int | None] | None:
+        if not entries:
+            return None
+        row = list_widget.currentRow()
+        if row < 0:
+            row = 0
+        list_widget.takeItem(row)
+        removed = entries.pop(row)
+        if editing_index == row:
+            next_editing_index = None
+        elif editing_index is not None and row < editing_index:
+            next_editing_index = editing_index - 1
+        else:
+            next_editing_index = editing_index
+        return removed, next_editing_index
+
+    def _selected_pressure_direction(self) -> str:
+        direction = self._pressure_direction.currentData()
+        return direction if isinstance(direction, str) else "normal"
+
+    @staticmethod
+    def _format_pressure_label(pressure: SurfacePressureInput) -> str:
+        prefix = (
+            "Normal pressure"
+            if pressure.direction_mode == "normal"
+            else f"{pressure.direction_mode.upper()}-axis pressure"
+        )
+        return (
+            f"{prefix}: {pressure.magnitude:g} {pressure.unit} "
+            f"on {len(pressure.region.cell_ids)} triangles"
+        )
+
+    @staticmethod
+    def _format_point_force_label(point_force: PointForceInput) -> str:
+        components = point_force.components
+        return (
+            f"Point force at node {point_force.node_id}: "
+            f"({components[0]:g}, {components[1]:g}, "
+            f"{components[2]:g}) {point_force.unit}"
+        )
+
+    def _update_pressure_controls(self) -> None:
+        has_pressures = bool(self._pressure_entries)
+        editing = self._editing_pressure_index is not None
+        direction = self._selected_pressure_direction()
+        add_label = (
+            "Add normal pressure"
+            if direction == "normal"
+            else f"Add {direction.upper()}-axis pressure"
+        )
+        self._edit_pressure_button.setEnabled(has_pressures and not editing)
+        self._remove_pressure_button.setEnabled(has_pressures)
+        self._add_pressure_button.setText(
+            "Save pressure changes" if editing else add_label
+        )
+        self._add_pressure_button.setEnabled(
+            self._selected_pressure_region is not None
+        )
+        self._cancel_pressure_edit_button.setVisible(editing)
+        self._cancel_pressure_edit_button.setEnabled(editing)
+
+    def _update_point_force_controls(self) -> None:
+        has_point_forces = bool(self._point_force_entries)
+        editing = self._editing_point_force_index is not None
+        self._edit_point_force_button.setEnabled(has_point_forces and not editing)
+        self._remove_point_force_button.setEnabled(has_point_forces)
+        self._add_point_force_button.setText(
+            "Save point force changes" if editing else "Add point force"
+        )
+        self._add_point_force_button.setEnabled(
+            self._selected_point_node is not None
+        )
+        self._cancel_point_edit_button.setVisible(editing)
+        self._cancel_point_edit_button.setEnabled(editing)
+
+    def _has_any_loads(self) -> bool:
+        return bool(self._pressure_entries or self._point_force_entries)
+
+    def _has_any_boundary_state(self) -> bool:
+        return (
+            bool(self._fixed_entries)
+            or self._has_any_loads()
+            or self._selected_pressure_region is not None
+            or self._selected_point_node is not None
+        )
+
+    def _clear_boundaries_and_loads(self) -> bool:
+        self._cancel_picking()
+        for checkbox in self._fix_axes.values():
+            checkbox.setChecked(True)
+        self._fixed_region = None
+        self._selected_pressure_region = None
+        self._pressure_preview_active = False
+        self._selected_point_node = None
+        self._pressure_entries.clear()
+        self._pressure_list.clear()
+        self._editing_pressure_index = None
+        self._point_force_entries.clear()
+        self._point_force_list.clear()
+        self._editing_point_force_index = None
+        self._pressure_value.blockSignals(True)
+        self._pressure_value.setValue(0.0)
+        self._pressure_value.blockSignals(False)
+        self._pressure_direction.blockSignals(True)
+        self._pressure_direction.setCurrentIndex(0)
+        self._pressure_direction.blockSignals(False)
+        self._updating_point_force_fields = True
+        try:
+            for component in self._force_components.values():
+                component.setValue(0.0)
+        finally:
+            self._updating_point_force_fields = False
+        self._update_pressure_controls()
+        self._update_point_force_controls()
+        self._pressure_selection_status.setText("No pressure surface picked")
+        self._point_selection_status.setText("No mesh node picked")
+        self._point_force_preview_status.setText(
+            "Pick a node and enter a nonzero force to preview it."
+        )
+        return self._discard_analysis_output()
+
+    @QtCore.Slot()
+    def _reset_all_loads_and_fixtures(self) -> None:
+        if self._mesh is None:
+            return
+        had_analysis = self._clear_boundaries_and_loads()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText("All simulation loads and fixtures reset.")
 
     def _clear_preview_mesh(self) -> None:
-        self._cancel_picking()
+        self._clear_boundaries_and_loads()
         self._mesh = None
         self._surface = None
         self._surface_faces = ()
@@ -481,33 +885,23 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mesh_source_path = None
         self._mesh_source_unit = None
         self._mesh_source_size = None
-        self._fixed_region = None
-        self._selected_pressure_region = None
-        self._pressure_preview_active = False
         self._hover_region_cache.clear()
-        self._selected_point_node = None
-        self._load_entries.clear()
-        self._load_list.clear()
-        self._discard_analysis_output()
         self._select_surface_button.setEnabled(False)
         self._select_pressure_button.setEnabled(False)
         self._select_point_button.setEnabled(False)
-        self._add_pressure_button.setEnabled(False)
-        self._add_point_force_button.setEnabled(False)
-        self._remove_load_button.setEnabled(False)
         self._run_button.setEnabled(False)
-        self._selection_status.setText("No fixed surface selected")
-        self._pressure_selection_status.setText("No pressure surface picked")
-        self._point_selection_status.setText("No mesh node picked")
-        self._point_force_preview_status.setText(
-            "Pick a node and enter a nonzero force to preview it."
-        )
+        self._reset_boundaries_button.setEnabled(False)
+        self._stl_preview_path = None
         self._clear_viewer()
+        self._refresh_stl_preview(update_status=False)
 
-    def _discard_analysis_output(self) -> None:
+    def _discard_analysis_output(self) -> bool:
+        had_output = self._analysis_output is not None
         self._analysis_output = None
+        self._result_field.setEnabled(False)
         self._deformation_scale.setEnabled(False)
         self._save_results_button.setEnabled(False)
+        return had_output
 
     def _clear_viewer(self) -> None:
         self.plotter.clear()
@@ -557,7 +951,18 @@ class MainWindow(QtWidgets.QMainWindow):
         self._select_surface_button.setEnabled(enabled and self._surface is not None)
         self._select_pressure_button.setEnabled(enabled and self._surface is not None)
         self._select_point_button.setEnabled(enabled and self._surface is not None)
-        self._run_button.setEnabled(enabled and self._fixed_region is not None)
+        self._update_run_button(busy=busy)
+
+    def _update_run_button(self, *, busy: bool) -> None:
+        can_run = (
+            self._mesh is not None
+            and bool(self._fixed_entries)
+            and self._has_any_loads()
+        )
+        self._run_button.setEnabled(not busy and can_run)
+        self._reset_boundaries_button.setEnabled(
+            not busy and self._mesh is not None and self._has_any_boundary_state()
+        )
 
     @QtCore.Slot()
     def _cancel_mesh_generation(self) -> None:
@@ -594,25 +999,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mesh_source_path = worker.stl_path if worker is not None else None
         self._mesh_source_unit = self._unit.currentText()
         self._mesh_source_size = self._mesh_size.value()
-        self._fixed_region = None
-        self._selected_pressure_region = None
+        self._hovered_surface_region = None
+        self._hovered_point_node = None
         self._hover_region_cache.clear()
-        self._selected_point_node = None
-        self._load_entries.clear()
-        self._load_list.clear()
-        self._remove_load_button.setEnabled(False)
-        self._discard_analysis_output()
+        self._clear_boundaries_and_loads()
         self._select_surface_button.setEnabled(True)
         self._select_pressure_button.setEnabled(True)
         self._select_point_button.setEnabled(True)
-        self._selection_status.setText("No fixed surface selected")
-        self._pressure_selection_status.setText("No pressure surface picked")
-        self._point_selection_status.setText("No mesh node picked")
-        self._point_force_preview_status.setText(
-            "Pick a node and enter a nonzero force to preview it."
-        )
-        self._add_pressure_button.setEnabled(False)
-        self._add_point_force_button.setEnabled(False)
+        self._update_run_button(busy=False)
         self._render_surface(reset_camera=True)
         self._status.setText(
             f"Mesh ready: {len(result.nodes):,} nodes, "
@@ -637,23 +1031,39 @@ class MainWindow(QtWidgets.QMainWindow):
             self.plotter.disable_picking()
         self._picking_enabled = False
         self._active_pick_kind = None
-        self._stop_fixed_surface_hover()
-        self._select_surface_button.setText("Select planar surface")
+        self._stop_hover()
+        self._select_surface_button.setText(
+            "Re-pick fixture surface"
+            if self._editing_fixture_index is not None
+            else "Add fixed surface"
+        )
         self._select_pressure_button.setText("Pick pressure surface")
         self._select_point_button.setText("Pick point-load node")
 
-    def _start_fixed_surface_hover(self) -> None:
-        self._viewer.start_fixed_surface_hover(self._set_hovered_fixed_cell)
+    def _start_surface_hover(self) -> None:
+        self._viewer.start_surface_hover(self._set_hovered_surface_cell)
 
-    def _stop_fixed_surface_hover(self) -> None:
-        self._viewer.stop_fixed_surface_hover()
-        had_hover = self._hovered_fixed_region is not None
-        self._hovered_fixed_region = None
-        if had_hover and self._surface is not None:
+    def _start_point_hover(self) -> None:
+        self._viewer.start_point_hover(self._set_hovered_point_node)
+
+    def _stop_hover(self) -> None:
+        self._viewer.stop_hover()
+        had_surface_hover = self._hovered_surface_region is not None
+        had_point_hover = self._hovered_point_node is not None
+        self._hovered_surface_region = None
+        self._hovered_point_node = None
+        if had_surface_hover and self._surface is not None:
             self._update_surface_selection_state()
+        if had_point_hover and self._mesh is not None:
+            self._viewer.update_hovered_point_node(
+                np.asarray(self._mesh.nodes, dtype=np.float64),
+                None,
+                self._dark_mode,
+            )
+        if (had_surface_hover or had_point_hover) and self._surface is not None:
             self.plotter.render()
 
-    def _set_hovered_fixed_cell(self, cell_id: int) -> None:
+    def _set_hovered_surface_cell(self, cell_id: int) -> None:
         selector = self._surface_region_selector
         if selector is None or not 0 <= cell_id < len(self._surface_faces):
             region = None
@@ -665,15 +1075,36 @@ class MainWindow(QtWidgets.QMainWindow):
                     (region_cell_id, region) for region_cell_id in region.cell_ids
                 )
         if (
-            self._hovered_fixed_region is not None
+            self._hovered_surface_region is not None
             and region is not None
-            and self._hovered_fixed_region.cell_ids == region.cell_ids
+            and self._hovered_surface_region.cell_ids == region.cell_ids
         ):
             return
-        if self._hovered_fixed_region is region:
+        if self._hovered_surface_region is region:
             return
-        self._hovered_fixed_region = region
+        self._hovered_surface_region = region
         self._update_surface_selection_state()
+        self.plotter.render()
+
+    def _set_hovered_point_node(self, node_id: int) -> None:
+        mesh = self._mesh
+        if (
+            mesh is None
+            or self._surface is None
+            or not 0 <= node_id < self._surface.n_points
+        ):
+            node_id = -1
+        hovered_node = None if node_id < 0 else node_id
+        if self._hovered_point_node == hovered_node:
+            return
+        self._hovered_point_node = hovered_node
+        if mesh is None:
+            return
+        self._viewer.update_hovered_point_node(
+            np.asarray(mesh.nodes, dtype=np.float64),
+            hovered_node,
+            self._dark_mode,
+        )
         self.plotter.render()
 
     @QtCore.Slot()
@@ -699,8 +1130,8 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         self._cancel_picking()
-        self._discard_analysis_output()
-        self._render_surface()
+        had_analysis = self._discard_analysis_output()
+        self._render_surface(reset_camera=had_analysis)
         self._active_pick_kind = kind
         self._picking_enabled = True
         button, label = {
@@ -720,16 +1151,32 @@ class MainWindow(QtWidgets.QMainWindow):
             left_clicking=True,
             picker="point" if kind == "point" else "cell",
         )
-        if kind == "fixed":
-            self._start_fixed_surface_hover()
+        surface_actor = self.plotter.actors.get("boundary-surface")
+        picker = getattr(self.plotter.iren, "picker", None)
+        if (
+            surface_actor is not None
+            and picker is not None
+            and hasattr(picker, "PickFromListOn")
+            and hasattr(picker, "AddPickList")
+        ):
+            picker.PickFromListOn()
+            picker.AddPickList(surface_actor)
+        if kind in ("fixed", "pressure"):
+            self._start_surface_hover()
+        else:
+            self._start_point_hover()
 
     def _on_pick(self, picked: np.ndarray | None) -> None:
         self.plotter.disable_picking()
         self._picking_enabled = False
         kind = self._active_pick_kind
         self._active_pick_kind = None
-        self._stop_fixed_surface_hover()
-        self._select_surface_button.setText("Select planar surface")
+        self._stop_hover()
+        self._select_surface_button.setText(
+            "Re-pick fixture surface"
+            if self._editing_fixture_index is not None
+            else "Add fixed surface"
+        )
         self._select_pressure_button.setText("Pick pressure surface")
         self._select_point_button.setText("Pick point-load node")
 
@@ -746,6 +1193,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._selected_point_node = node_id
             self._point_selection_status.setText(f"Point-load node: {node_id}")
             self._add_point_force_button.setEnabled(True)
+            self._update_run_button(busy=False)
             self._on_point_force_preview_changed()
             self._status.setText("Mesh node selected for the point force.")
             return
@@ -761,13 +1209,28 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         if kind == "fixed":
-            self._fixed_region = region
-            self._selection_status.setText(
-                f"Fixed support: {len(region.node_ids):,} nodes across "
-                f"{len(region.cell_ids):,} triangles; area "
-                f"{region.area:.6g} {self._unit.currentText()}^2."
+            if self._editing_fixture_index is not None:
+                self._editing_fixture_region = region
+                self._update_fixture_controls()
+                self._render_surface()
+                self._status.setText(
+                    "Updated fixture surface. Click Save fixture to apply."
+                )
+                return
+            axes = self._selected_fixed_axes()
+            if not any(axes):
+                self._status.setText(
+                    "Select at least one fixed axis (X, Y, or Z) first."
+                )
+                return
+            support = FixedSupportInput(region=region, axes=axes)
+            entry = _FixtureEntry(
+                label=self._format_fixture_label(support),
+                support=support,
             )
-            self._run_button.setEnabled(True)
+            self._fixed_entries.append(entry)
+            self._fixed_list.addItem(entry.label)
+            self._update_fixture_controls()
         else:
             self._selected_pressure_region = region
             self._pressure_preview_active = True
@@ -778,6 +1241,7 @@ class MainWindow(QtWidgets.QMainWindow):
             )
             self._add_pressure_button.setEnabled(True)
 
+        self._update_run_button(busy=False)
         self._render_surface()
         self._status.setText(
             "Planar surface selected. Rotate the model by dragging to inspect it."
@@ -786,28 +1250,29 @@ class MainWindow(QtWidgets.QMainWindow):
     def _surface_viewer_state(self) -> SurfaceViewerState | None:
         if self._mesh is None or self._surface is None:
             return None
-        point_forces = tuple(
-            entry.point_force
-            for entry in self._load_entries
-            if entry.point_force is not None
-        )
-        pressures = tuple(
-            entry.pressure
-            for entry in self._load_entries
-            if entry.pressure is not None
+        point_forces = tuple(self._point_force_entries)
+        pressures = tuple(self._pressure_entries)
+        fixed_regions = tuple(
+            self._editing_fixture_region
+            if index == self._editing_fixture_index
+            and self._editing_fixture_region is not None
+            else entry.support.region
+            for index, entry in enumerate(self._fixed_entries)
         )
         return SurfaceViewerState(
             mesh=self._mesh,
             surface=self._surface,
             surface_faces=self._surface_faces,
-            fixed_region=self._fixed_region,
+            fixed_region=fixed_regions[0] if fixed_regions else None,
             selected_pressure_region=self._selected_pressure_region,
-            hovered_fixed_region=self._hovered_fixed_region,
+            hovered_surface_region=self._hovered_surface_region,
+            hovered_point_node=self._hovered_point_node,
             point_forces=point_forces,
             pressures=pressures,
             point_force_preview=self._current_point_force_preview(),
             pressure_preview=self._current_pressure_preview(),
             dark_mode=self._dark_mode,
+            fixed_regions=fixed_regions,
         )
 
     def _render_surface(self, *, reset_camera: bool = False) -> None:
@@ -817,7 +1282,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._clear_viewer()
         self._viewer.render_surface(state)
         if reset_camera:
-            self.plotter.reset_camera()
+            reset_camera_y_up(self.plotter)
 
     def _update_surface_selection_state(self) -> None:
         state = self._surface_viewer_state()
@@ -833,7 +1298,13 @@ class MainWindow(QtWidgets.QMainWindow):
             region=region,
             magnitude=magnitude,
             unit=self._pressure_unit.currentText(),
+            direction_mode=self._selected_pressure_direction(),
         )
+
+    @QtCore.Slot()
+    def _on_pressure_direction_changed(self, *_: object) -> None:
+        self._update_pressure_controls()
+        self._on_pressure_preview_changed()
 
     @QtCore.Slot()
     def _on_pressure_preview_changed(self, *_: object) -> None:
@@ -954,42 +1425,207 @@ class MainWindow(QtWidgets.QMainWindow):
             self._modulus_unit,
             self._poisson_ratio,
             self._select_surface_button,
+            self._save_fixture_button,
+            self._cancel_fixture_edit_button,
+            *self._fix_axes.values(),
+            self._fixed_list,
+            self._edit_fixture_button,
+            self._remove_fixture_button,
             self._select_pressure_button,
+            self._pressure_direction,
             self._pressure_value,
             self._pressure_unit,
             self._add_pressure_button,
+            self._cancel_pressure_edit_button,
+            self._pressure_list,
+            self._edit_pressure_button,
+            self._remove_pressure_button,
             self._select_point_button,
             *self._force_components.values(),
             self._force_unit,
             self._add_point_force_button,
-            self._load_list,
-            self._remove_load_button,
+            self._cancel_point_edit_button,
+            self._point_force_list,
+            self._edit_point_force_button,
+            self._remove_point_force_button,
+            self._reset_boundaries_button,
             self._mesh_button,
+            self._result_field,
             self._deformation_scale,
             self._save_results_button,
         )
         for control in controls:
             control.setEnabled(not busy)
-        self._run_button.setEnabled(
-            not busy and self._fixed_region is not None
-        )
+        self._update_run_button(busy=busy)
         if not busy:
             self._select_surface_button.setEnabled(self._surface is not None)
             self._select_pressure_button.setEnabled(self._surface is not None)
             self._select_point_button.setEnabled(self._surface is not None)
-            self._add_pressure_button.setEnabled(
-                self._selected_pressure_region is not None
-            )
-            self._add_point_force_button.setEnabled(
-                self._selected_point_node is not None
-            )
-            self._remove_load_button.setEnabled(bool(self._load_entries))
+            self._update_fixture_controls()
+            self._update_pressure_controls()
+            self._update_point_force_controls()
             self._mesh_button.setEnabled(True)
+            self._result_field.setEnabled(self._analysis_output is not None)
             self._deformation_scale.setEnabled(self._analysis_output is not None)
             self._save_results_button.setEnabled(
                 self._analysis_output is not None and self._save_worker is None
             )
             self._update_material_controls(self._material.currentText())
+
+    @QtCore.Slot()
+    def _edit_selected_fixture(self) -> None:
+        if not self._fixed_entries:
+            return
+        row = self._fixed_list.currentRow()
+        if row < 0:
+            row = 0
+            self._fixed_list.setCurrentRow(row)
+        support = self._fixed_entries[row].support
+        self._editing_fixture_index = row
+        self._editing_fixture_region = support.region
+        for axis_name, checked in zip(("x", "y", "z"), support.axes):
+            self._fix_axes[axis_name].setChecked(checked)
+        self._update_fixture_controls()
+        self._status.setText(
+            "Editing fixed support. Adjust axes or re-pick surface, then click Save fixture."
+        )
+
+    @QtCore.Slot()
+    def _save_edited_fixture(self) -> None:
+        row = self._editing_fixture_index
+        region = self._editing_fixture_region
+        if row is None or region is None or not 0 <= row < len(self._fixed_entries):
+            return
+        axes = self._selected_fixed_axes()
+        if not any(axes):
+            self._status.setText(
+                "Select at least one fixed axis (X, Y, or Z) before saving."
+            )
+            return
+        support = FixedSupportInput(region=region, axes=axes)
+        entry = _FixtureEntry(
+            label=self._format_fixture_label(support),
+            support=support,
+        )
+        self._fixed_entries[row] = entry
+        item = self._fixed_list.item(row)
+        if item is not None:
+            item.setText(entry.label)
+        self._editing_fixture_index = None
+        self._editing_fixture_region = None
+        had_analysis = self._discard_analysis_output()
+        self._update_fixture_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText("Fixed support updated.")
+
+    @QtCore.Slot()
+    def _cancel_fixture_edit(self) -> None:
+        if self._editing_fixture_index is None:
+            return
+        self._cancel_picking()
+        self._editing_fixture_index = None
+        self._editing_fixture_region = None
+        self._update_fixture_controls()
+        self._render_surface()
+        self._status.setText("Fixed-support edit cancelled.")
+
+    @QtCore.Slot()
+    def _remove_selected_fixture(self) -> None:
+        popped = self._pop_selected_entry(
+            self._fixed_list,
+            self._fixed_entries,
+            self._editing_fixture_index,
+        )
+        if popped is None:
+            return
+        _removed, next_editing_index = popped
+        if next_editing_index is None and self._editing_fixture_index is not None:
+            self._editing_fixture_region = None
+        self._editing_fixture_index = next_editing_index
+        had_analysis = self._discard_analysis_output()
+        self._update_fixture_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText("Selected fixed support removed.")
+
+    @QtCore.Slot()
+    def _edit_selected_pressure(self) -> None:
+        if not self._pressure_entries:
+            return
+        row = self._pressure_list.currentRow()
+        if row < 0:
+            row = 0
+            self._pressure_list.setCurrentRow(row)
+        pressure = self._pressure_entries[row]
+        self._cancel_picking()
+        self._editing_pressure_index = row
+        self._selected_pressure_region = pressure.region
+        self._pressure_preview_active = True
+        self._pressure_value.setValue(pressure.magnitude)
+        self._pressure_unit.setCurrentText(pressure.unit)
+        direction_index = self._pressure_direction.findData(pressure.direction_mode)
+        self._pressure_direction.setCurrentIndex(
+            direction_index if direction_index >= 0 else 0
+        )
+        self._pressure_selection_status.setText(
+            f"Editing pressure patch: {len(pressure.region.node_ids):,} nodes "
+            f"across {len(pressure.region.cell_ids):,} triangles."
+        )
+        self._update_pressure_controls()
+        self._render_surface()
+        self._status.setText(
+            "Editing pressure load. Adjust value, unit, or surface, then click Save pressure changes."
+        )
+
+    @QtCore.Slot()
+    def _cancel_pressure_edit(self) -> None:
+        if self._editing_pressure_index is None:
+            return
+        self._cancel_picking()
+        self._editing_pressure_index = None
+        self._pressure_preview_active = False
+        self._update_pressure_controls()
+        self._render_surface()
+        self._status.setText("Pressure edit cancelled.")
+
+    @QtCore.Slot()
+    def _edit_selected_point_force(self) -> None:
+        if not self._point_force_entries:
+            return
+        row = self._point_force_list.currentRow()
+        if row < 0:
+            row = 0
+            self._point_force_list.setCurrentRow(row)
+        point_force = self._point_force_entries[row]
+        self._cancel_picking()
+        self._editing_point_force_index = row
+        self._selected_point_node = point_force.node_id
+        self._point_selection_status.setText(
+            f"Point-load node: {point_force.node_id}"
+        )
+        self._updating_point_force_fields = True
+        try:
+            self._force_unit.setCurrentText(point_force.unit)
+            for axis_name, value in zip(("x", "y", "z"), point_force.components):
+                self._force_components[axis_name].setValue(value)
+        finally:
+            self._updating_point_force_fields = False
+        self._update_point_force_controls()
+        self._on_point_force_preview_changed()
+        self._status.setText(
+            "Editing point force. Adjust components, unit, or node, then click Save point force changes."
+        )
+
+    @QtCore.Slot()
+    def _cancel_point_edit(self) -> None:
+        if self._editing_point_force_index is None:
+            return
+        self._cancel_picking()
+        self._editing_point_force_index = None
+        self._update_point_force_controls()
+        self._render_surface()
+        self._status.setText("Point-force edit cancelled.")
 
     @QtCore.Slot()
     def _add_pressure(self) -> None:
@@ -1001,26 +1637,34 @@ class MainWindow(QtWidgets.QMainWindow):
         if magnitude == 0:
             self._status.setText("Pressure must be nonzero.")
             return
+        direction_mode = self._selected_pressure_direction()
         pressure = SurfacePressureInput(
             region=region,
             magnitude=magnitude,
             unit=self._pressure_unit.currentText(),
+            direction_mode=direction_mode,
         )
-        self._load_entries.append(
-            _LoadEntry(
-                label=(
-                    f"Normal pressure: {magnitude:g} {pressure.unit} "
-                    f"on {len(region.cell_ids)} triangles"
-                ),
-                pressure=pressure,
-            )
-        )
+        label = self._format_pressure_label(pressure)
+        editing_index = self._editing_pressure_index
+        if editing_index is not None and 0 <= editing_index < len(self._pressure_entries):
+            self._pressure_entries[editing_index] = pressure
+            item = self._pressure_list.item(editing_index)
+            if item is not None:
+                item.setText(label)
+            self._editing_pressure_index = None
+            status_message = "Distributed pressure load updated."
+        else:
+            self._editing_pressure_index = None
+            self._pressure_entries.append(pressure)
+            self._pressure_list.addItem(label)
+            status_message = "Distributed pressure load added to the analysis."
+
         self._pressure_preview_active = False
-        self._discard_analysis_output()
-        self._load_list.addItem(self._load_entries[-1].label)
-        self._remove_load_button.setEnabled(True)
-        self._render_surface()
-        self._status.setText("Normal pressure added to the analysis loads.")
+        had_analysis = self._discard_analysis_output()
+        self._update_pressure_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText(status_message)
 
     @QtCore.Slot()
     def _add_point_force(self) -> None:
@@ -1041,16 +1685,25 @@ class MainWindow(QtWidgets.QMainWindow):
             components=components,
             unit=self._force_unit.currentText(),
         )
-        self._load_entries.append(
-            _LoadEntry(
-                label=(
-                    f"Point force at node {node_id}: "
-                    f"({components[0]:g}, {components[1]:g}, "
-                    f"{components[2]:g}) {point_force.unit}"
-                ),
-                point_force=point_force,
-            )
+        label = self._format_point_force_label(point_force)
+        editing_index = self._editing_point_force_index
+        editing_point = (
+            editing_index is not None
+            and 0 <= editing_index < len(self._point_force_entries)
         )
+        if editing_point and editing_index is not None:
+            self._point_force_entries[editing_index] = point_force
+            item = self._point_force_list.item(editing_index)
+            if item is not None:
+                item.setText(label)
+            self._editing_point_force_index = None
+            status_message = "Point force updated."
+        else:
+            self._editing_point_force_index = None
+            self._point_force_entries.append(point_force)
+            self._point_force_list.addItem(label)
+            status_message = "Point force added to the analysis loads."
+
         self._updating_point_force_fields = True
         try:
             for component in self._force_components.values():
@@ -1058,25 +1711,71 @@ class MainWindow(QtWidgets.QMainWindow):
         finally:
             self._updating_point_force_fields = False
         self._point_force_preview_status.setText(
-            "Force added. Enter components to preview another."
+            "Force saved. Enter components to preview another."
+            if editing_point
+            else "Force added. Enter components to preview another."
         )
-        self._discard_analysis_output()
-        self._load_list.addItem(self._load_entries[-1].label)
-        self._remove_load_button.setEnabled(True)
-        self._render_surface()
-        self._status.setText("Point force added to the analysis loads.")
+        had_analysis = self._discard_analysis_output()
+        self._update_point_force_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText(status_message)
 
     @QtCore.Slot()
-    def _remove_selected_load(self) -> None:
-        row = self._load_list.currentRow()
-        if row < 0:
+    def _remove_selected_pressure(self) -> None:
+        popped = self._pop_selected_entry(
+            self._pressure_list,
+            self._pressure_entries,
+            self._editing_pressure_index,
+        )
+        if popped is None:
             return
-        self._load_list.takeItem(row)
-        self._load_entries.pop(row)
-        self._remove_load_button.setEnabled(bool(self._load_entries))
-        self._discard_analysis_output()
-        self._render_surface()
-        self._status.setText("Selected load removed.")
+        removed_pressure, self._editing_pressure_index = popped
+        removed_region = removed_pressure.region
+        region_is_still_loaded = any(
+            pressure.region.cell_ids == removed_region.cell_ids
+            for pressure in self._pressure_entries
+        )
+        if (
+            self._selected_pressure_region is not None
+            and self._selected_pressure_region.cell_ids == removed_region.cell_ids
+            and not region_is_still_loaded
+        ):
+            self._selected_pressure_region = None
+            self._pressure_preview_active = False
+            self._pressure_selection_status.setText("No pressure surface picked")
+        had_analysis = self._discard_analysis_output()
+        self._update_pressure_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText("Selected pressure load removed.")
+
+    @QtCore.Slot()
+    def _remove_selected_point_force(self) -> None:
+        popped = self._pop_selected_entry(
+            self._point_force_list,
+            self._point_force_entries,
+            self._editing_point_force_index,
+        )
+        if popped is None:
+            return
+        removed_force, self._editing_point_force_index = popped
+        removed_node_id = removed_force.node_id
+        node_is_still_loaded = any(
+            point_force.node_id == removed_node_id
+            for point_force in self._point_force_entries
+        )
+        if self._selected_point_node == removed_node_id and not node_is_still_loaded:
+            self._selected_point_node = None
+            self._point_selection_status.setText("No mesh node picked")
+            self._point_force_preview_status.setText(
+                "Pick a node and enter a nonzero force to preview it."
+            )
+        had_analysis = self._discard_analysis_output()
+        self._update_point_force_controls()
+        self._update_run_button(busy=False)
+        self._render_surface(reset_camera=had_analysis)
+        self._status.setText("Selected point force removed.")
 
     @QtCore.Slot()
     def _save_results(self) -> None:
@@ -1130,10 +1829,10 @@ class MainWindow(QtWidgets.QMainWindow):
         if self._mesh is None:
             self._status.setText("Generate a preview mesh before running analysis.")
             return
-        if self._fixed_region is None:
+        if not self._fixed_entries:
             self._status.setText("Pick a planar fixed-support surface first.")
             return
-        if not self._load_entries:
+        if not self._has_any_loads():
             self._status.setText("Add a pressure or point force before running analysis.")
             return
         if (
@@ -1157,22 +1856,16 @@ class MainWindow(QtWidgets.QMainWindow):
                 if material_name == "custom"
                 else get_material(material_name)
             )
-            pressures = tuple(
-                entry.pressure
-                for entry in self._load_entries
-                if entry.pressure is not None
-            )
-            point_forces = tuple(
-                entry.point_force
-                for entry in self._load_entries
-                if entry.point_force is not None
-            )
+            pressures = tuple(self._pressure_entries)
+            point_forces = tuple(self._point_force_entries)
+            fixed_supports = tuple(entry.support for entry in self._fixed_entries)
             boundary_conditions = build_boundary_conditions(
                 self._mesh,
                 self._unit.currentText(),
                 self._fixed_region,
                 pressures,
                 point_forces,
+                fixed_supports=fixed_supports,
             )
         except ValueError as exc:
             self._status.setText(f"Invalid analysis input: {exc}")
@@ -1205,26 +1898,48 @@ class MainWindow(QtWidgets.QMainWindow):
         max_displacement = float(
             np.max(np.linalg.norm(result.result.displacements, axis=1))
         )
+        max_von_mises_mpa = float(np.max(result.nodal_von_mises)) / 1_000_000.0
         model_size = float(np.linalg.norm(np.ptp(nodes, axis=0)))
-        auto_scale = (
-            min(0.1 * model_size / max_displacement, 1_000_000.0)
+        raw_scale = (
+            0.1 * model_size / max_displacement
             if max_displacement > 0 and model_size > 0
             else 1.0
         )
+        applied_scale = min(
+            max(raw_scale, self._deformation_scale.minimum()),
+            self._deformation_scale.maximum(),
+        )
         self._deformation_scale.blockSignals(True)
-        self._deformation_scale.setValue(max(1.0, auto_scale))
+        self._deformation_scale.setValue(applied_scale)
         self._deformation_scale.blockSignals(False)
+        self._result_field.setEnabled(True)
         self._deformation_scale.setEnabled(True)
         self._set_analysis_busy(False)
         self._render_deformed_mesh()
         self.plotter.reset_camera()
-        self._status.setText("Analysis complete. Click Save results... to export it.")
+        if model_size > 0 and max_displacement > 0.1 * model_size:
+            self._status.setText(
+                f"Analysis complete (max displacement {max_displacement:.3g} m, "
+                f"max Von Mises {max_von_mises_mpa:.3g} MPa; large deflection for "
+                f"linear elasticity, display scaled to {applied_scale:g}x). "
+                "Click Save results... to export it."
+            )
+        else:
+            self._status.setText(
+                f"Analysis complete (max displacement {max_displacement:.3g} m, "
+                f"max Von Mises {max_von_mises_mpa:.3g} MPa). "
+                "Click Save results... to export it."
+            )
 
     @QtCore.Slot(str)
     def _on_analysis_failed(self, message: str) -> None:
         self._analysis_worker = None
         self._set_analysis_busy(False)
         self._status.setText(f"Analysis failed: {message}")
+
+    @QtCore.Slot(int)
+    def _on_result_field_changed(self, _index: int) -> None:
+        self._render_deformed_mesh()
 
     @QtCore.Slot(float)
     def _render_deformed_mesh(self, scale: float | None = None) -> None:
@@ -1233,17 +1948,33 @@ class MainWindow(QtWidgets.QMainWindow):
         if output is None or state is None:
             return
         display_scale = self._deformation_scale.value() if scale is None else scale
+        display_field = str(self._result_field.currentData() or "displacement")
+        applied_forces = getattr(output, "applied_forces", None)
+        shear_force, bending_moment = (
+            nodal_shear_and_bending_moment(
+                np.asarray(output.mesh.nodes, dtype=np.float64),
+                applied_forces,
+                output.result.reaction_forces,
+            )
+            if applied_forces is not None
+            else (None, None)
+        )
         self._clear_viewer()
         self._viewer.render_deformed_mesh(
             output.mesh,
             output.result.displacements,
             display_scale,
             state,
+            nodal_von_mises=getattr(output, "nodal_von_mises", None),
+            nodal_shear_force=shear_force,
+            nodal_bending_moment=bending_moment,
+            display_field=display_field,
         )
 
     def closeEvent(self, event: QtCore.QEvent) -> None:
         if self._worker is not None:
             self._worker.cancel()
+        self.plotter.deep_clean()
         self.plotter.close()
         super().closeEvent(event)
 

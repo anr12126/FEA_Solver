@@ -1,3 +1,4 @@
+import gc
 import os
 import tempfile
 import time
@@ -25,6 +26,11 @@ class GuiWorkerTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.application.processEvents()
+        gc.collect()
 
     def test_mesh_worker_returns_modified_beam_mesh_from_process(self) -> None:
         stl_path = Path(__file__).resolve().parents[1] / "Modified_Beam.STL"

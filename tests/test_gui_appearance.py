@@ -1,3 +1,4 @@
+import gc
 import os
 import unittest
 from types import SimpleNamespace
@@ -19,6 +20,11 @@ class GuiAppearanceTests(unittest.TestCase):
         os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
         cls.application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.application.processEvents()
+        gc.collect()
+
     def test_orientation_axis_labels_contrast_in_both_themes(self) -> None:
         window = MainWindow()
         try:
@@ -28,7 +34,7 @@ class GuiAppearanceTests(unittest.TestCase):
                 self.assertGreater(min(color), 0.8)
 
             window._clear_viewer()
-            window._theme_toggle.click()
+            window._theme_selector.setCurrentText("Light mode")
             for axis in "XYZ":
                 caption = getattr(window._axes_actor, f"Get{axis}AxisCaptionActor2D")()
                 color = caption.GetCaptionTextProperty().GetColor()
@@ -66,16 +72,50 @@ class GuiAppearanceTests(unittest.TestCase):
             self.assertEqual(13, kwargs["font_size"])
             self.assertEqual("#e6edf7", kwargs["color"])
             self.assertEqual("arial", kwargs["font"])
-            self.assertTrue(kwargs["shadow"])
+            self.assertFalse(kwargs["shadow"])
 
             with patch.object(window.plotter, "add_text") as add_text:
-                window._theme_toggle.click()
+                window._theme_selector.setCurrentText("Light mode")
 
             self.assertEqual("#25334a", add_text.call_args.kwargs["color"])
         finally:
             window.close()
 
-    def test_dark_mode_toggle_updates_workspace_and_viewport(self) -> None:
+    def test_scalar_bar_text_contrasts_in_both_themes(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        window._mesh = mesh
+        window._surface_faces = boundary_faces(mesh)
+        window._surface = surface_polydata(mesh, window._surface_faces)
+        window._analysis_output = SimpleNamespace(
+            mesh=mesh,
+            result=SimpleNamespace(
+                displacements=np.zeros((len(mesh.nodes), 3)),
+            ),
+            nodal_von_mises=np.array([1e6, 2e6, 3e6, 4e6]),
+        )
+        try:
+            window._render_deformed_mesh()
+            scalar_bar = window.plotter.scalar_bar
+            self.assertGreater(min(scalar_bar.GetTitleTextProperty().GetColor()), 0.8)
+            self.assertGreater(min(scalar_bar.GetLabelTextProperty().GetColor()), 0.8)
+
+            window._theme_selector.setCurrentText("Light mode")
+            scalar_bar = window.plotter.scalar_bar
+            self.assertLess(max(scalar_bar.GetTitleTextProperty().GetColor()), 0.4)
+            self.assertLess(max(scalar_bar.GetLabelTextProperty().GetColor()), 0.4)
+        finally:
+            window.close()
+
+    def test_theme_selector_defaults_to_dark_and_supports_light_and_color_variants(self) -> None:
         window = MainWindow()
         try:
             mesh = Mesh(
@@ -94,19 +134,42 @@ class GuiAppearanceTests(unittest.TestCase):
             dark_background = window.plotter.background_color
 
             self.assertTrue(window._dark_mode)
-            self.assertTrue(window._theme_toggle.isChecked())
-            self.assertEqual("Light mode", window._theme_toggle.text())
+            self.assertEqual("Dark mode", window._theme_selector.currentText())
+            options = [
+                window._theme_selector.itemText(i)
+                for i in range(window._theme_selector.count())
+            ]
+            self.assertIn("Dark mode", options)
+            self.assertIn("Light mode", options)
+            self.assertFalse(any(name.startswith("Pastel ") for name in options))
+            light_variants = ("Light mode", "Sage", "Lavender", "Sky")
+            dark_variants = ("Midnight Plum", "Forest Moss", "Deep Ocean")
+            for name in (*light_variants, *dark_variants):
+                self.assertIn(name, options)
             self.assertIn("#151b26", window.styleSheet())
             self.assertIn("boundary-surface", window.plotter.actors)
 
-            window._theme_toggle.click()
-            self.assertFalse(window._dark_mode)
-            self.assertEqual("Dark mode", window._theme_toggle.text())
-            light_background = window.plotter.background_color
-            self.assertNotEqual(dark_background, light_background)
-            self.assertIn("boundary-surface", window.plotter.actors)
+            seen_backgrounds = {dark_background}
+            for option in light_variants:
+                window._theme_selector.setCurrentText(option)
+                self.assertFalse(window._dark_mode)
+                self.assertIn("boundary-surface", window.plotter.actors)
+                self.assertNotEqual(dark_background, window.plotter.background_color)
+                seen_backgrounds.add(window.plotter.background_color)
 
-            window._theme_toggle.click()
+            for option in dark_variants:
+                window._theme_selector.setCurrentText(option)
+                self.assertTrue(window._dark_mode)
+                self.assertIn("boundary-surface", window.plotter.actors)
+                self.assertNotEqual(dark_background, window.plotter.background_color)
+                seen_backgrounds.add(window.plotter.background_color)
+
+            self.assertEqual(
+                1 + len(light_variants) + len(dark_variants),
+                len(seen_backgrounds),
+            )
+
+            window._theme_selector.setCurrentText("Dark mode")
             self.assertTrue(window._dark_mode)
             self.assertEqual(dark_background, window.plotter.background_color)
         finally:
@@ -122,6 +185,51 @@ class GuiAppearanceTests(unittest.TestCase):
             popup_text = palette.color(QtGui.QPalette.ColorRole.Text)
             self.assertLess(popup_background.lightness(), 80)
             self.assertGreater(popup_text.lightness(), 180)
+        finally:
+            window.close()
+
+    def test_dropdowns_update_palettes_and_render_visible_arrow_in_all_themes(self) -> None:
+        window = MainWindow()
+        try:
+            for index in range(window._theme_selector.count()):
+                window._theme_selector.setCurrentIndex(index)
+                self.application.processEvents()
+                dark_expected = window._dark_mode
+
+                unit_palette = window._unit.view().palette()
+                background = unit_palette.color(QtGui.QPalette.ColorRole.Base)
+                text = unit_palette.color(QtGui.QPalette.ColorRole.Text)
+                highlight = unit_palette.color(QtGui.QPalette.ColorRole.Highlight)
+                highlighted_text = unit_palette.color(
+                    QtGui.QPalette.ColorRole.HighlightedText
+                )
+                disabled_text = window._result_field.palette().color(
+                    QtGui.QPalette.ColorGroup.Disabled,
+                    QtGui.QPalette.ColorRole.Text,
+                )
+                if dark_expected:
+                    self.assertLess(background.lightness(), 60)
+                    self.assertGreater(text.lightness(), 180)
+                    self.assertLess(highlight.lightness(), 100)
+                    self.assertGreater(highlighted_text.lightness(), 180)
+                    self.assertLess(disabled_text.lightness(), text.lightness())
+                else:
+                    self.assertGreater(background.lightness(), 220)
+                    self.assertLess(text.lightness(), 80)
+                    self.assertGreater(highlight.lightness(), 195)
+                    self.assertLess(highlighted_text.lightness(), 145)
+                    self.assertGreater(disabled_text.lightness(), text.lightness())
+
+                dropdown_image = window._unit.grab().toImage()
+                arrow_region_colors = {
+                    dropdown_image.pixelColor(x, y).name()
+                    for x in range(
+                        max(0, dropdown_image.width() - 24),
+                        dropdown_image.width() - 4,
+                    )
+                    for y in range(4, max(5, dropdown_image.height() - 4))
+                }
+                self.assertGreater(len(arrow_region_colors), 1)
         finally:
             window.close()
 

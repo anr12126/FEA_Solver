@@ -22,6 +22,7 @@ class SurfacePressureInput:
     region: SurfaceRegion
     magnitude: float
     unit: str
+    direction_mode: str = "normal"
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,12 @@ class PointForceInput:
     node_id: int
     components: tuple[float, float, float]
     unit: str
+
+
+@dataclass(frozen=True)
+class FixedSupportInput:
+    region: SurfaceRegion
+    axes: tuple[bool, bool, bool] = (True, True, True)
 
 
 def custom_material(
@@ -48,17 +55,36 @@ def custom_material(
 def build_boundary_conditions(
     mesh: Mesh,
     source_unit: str,
-    fixed_region: SurfaceRegion,
+    fixed_region: SurfaceRegion | None,
     surface_pressures: Sequence[SurfacePressureInput],
     point_forces: Sequence[PointForceInput],
+    *,
+    fixed_supports: Sequence[FixedSupportInput] = (),
 ) -> BoundaryConditions:
     """Build solver boundary conditions from the current mesh selections."""
 
     meter_mesh = convert_mesh_to_meters(mesh, source_unit)
-    if not fixed_region.node_ids:
+    supports = (
+        tuple(fixed_supports)
+        if fixed_supports
+        else ((FixedSupportInput(fixed_region),) if fixed_region is not None else ())
+    )
+    if not supports:
         raise ValueError("A fixed surface must contain at least one mesh node")
-    if any(node_id < 0 or node_id >= len(mesh.nodes) for node_id in fixed_region.node_ids):
-        raise ValueError("Fixed surface contains an out-of-range mesh node ID")
+
+    node_axes: dict[int, list[bool]] = {}
+    for support in supports:
+        if not support.region.node_ids:
+            raise ValueError("A fixed surface must contain at least one mesh node")
+        if len(support.axes) != 3 or not any(support.axes):
+            raise ValueError("A fixed support must constrain at least one axis")
+        for node_id in support.region.node_ids:
+            if node_id < 0 or node_id >= len(mesh.nodes):
+                raise ValueError("Fixed surface contains an out-of-range mesh node ID")
+            axes_mask = node_axes.setdefault(node_id, [False, False, False])
+            for axis_index, fixed in enumerate(support.axes):
+                if fixed:
+                    axes_mask[axis_index] = True
 
     forces: list[PointLoad] = []
     for surface_pressure in surface_pressures:
@@ -67,7 +93,12 @@ def build_boundary_conditions(
             surface_pressure.unit,
         )
         forces.extend(
-            surface_pressure_loads(meter_mesh, surface_pressure.region, pressure_pa)
+            surface_pressure_loads(
+                meter_mesh,
+                surface_pressure.region,
+                pressure_pa,
+                direction=surface_pressure.direction_mode,
+            )
         )
 
     for point_force in point_forces:
@@ -86,11 +117,23 @@ def build_boundary_conditions(
             )
         )
 
-    fixed_support = DisplacementConstraint(
-        node_ids=fixed_region.node_ids,
-        components=(0.0, 0.0, 0.0),
+    grouped_nodes: dict[tuple[bool, bool, bool], list[int]] = {}
+    for node_id in sorted(node_axes):
+        signature = (
+            node_axes[node_id][0],
+            node_axes[node_id][1],
+            node_axes[node_id][2],
+        )
+        grouped_nodes.setdefault(signature, []).append(node_id)
+
+    displacements = tuple(
+        DisplacementConstraint(
+            node_ids=tuple(node_ids),
+            components=tuple(0.0 if fixed else None for fixed in signature),
+        )
+        for signature, node_ids in grouped_nodes.items()
     )
     return BoundaryConditions(
         forces=tuple(forces),
-        displacements=(fixed_support,),
+        displacements=displacements,
     )

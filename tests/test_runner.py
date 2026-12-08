@@ -18,7 +18,12 @@ from fea import (
     source_unit_scale,
 )
 from fea.plotting import load_result_archive
-from fea.runner import analyze_mesh, save_analysis_output, _validate_mesh_size
+from fea.runner import (
+    _validate_mesh_size,
+    analyze_mesh,
+    nodal_shear_and_bending_moment,
+    save_analysis_output,
+)
 
 
 class RunnerTests(unittest.TestCase):
@@ -204,8 +209,39 @@ class RunnerTests(unittest.TestCase):
 
             self.assertIsNone(analysis.output_path)
             self.assertFalse(output_path.exists())
+            self.assertIsNotNone(analysis.applied_forces)
+            self.assertEqual((4, 3), analysis.applied_forces.shape)
+            self.assertEqual(1000.0, analysis.applied_forces[3, 0])
             self.assertEqual(output_path, save_analysis_output(analysis, output_path))
             self.assertTrue(output_path.is_file())
+
+    def test_nodal_shear_and_bending_moment_matches_cantilever_statics(self) -> None:
+        nodes_m = np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [2.0, 0.0, 0.0],
+                [2.0, 0.0, 1.0],
+                [4.0, 0.0, 0.0],
+                [4.0, 0.0, 1.0],
+            ],
+            dtype=np.float64,
+        )
+        applied_forces = np.zeros_like(nodes_m)
+        applied_forces[4] = [0.0, 0.0, -500.0]
+        applied_forces[5] = [0.0, 0.0, -500.0]
+        reaction_forces = np.zeros_like(nodes_m)
+        reaction_forces[0] = [4000.0, 0.0, 500.0]
+        reaction_forces[1] = [-4000.0, 0.0, 500.0]
+
+        shear_n, moment_nm = nodal_shear_and_bending_moment(
+            nodes_m,
+            applied_forces,
+            reaction_forces,
+        )
+
+        self.assertTrue(np.allclose(shear_n, 1000.0))
+        self.assertTrue(np.allclose(moment_nm, [4000.0, 4000.0, 2000.0, 2000.0, 0.0, 0.0]))
 
 
 if __name__ == "__main__":

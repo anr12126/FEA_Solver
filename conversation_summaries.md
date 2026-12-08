@@ -349,7 +349,325 @@ unchanged.
   expected. Existing PR #10 is already merged; this work is a separate
   follow-up.
 
-Use this format:
+### 2026-12-07 — Require analysis support and load inputs
+
+**User request**
+
+Prevent analysis from running without a fixture (fixed support) or an applied
+load.
+
+**AI response / outcome**
+
+- Disabled **Run analysis** until a mesh, fixed support, and at least one
+  pressure or point force are present. The run handler also retains its
+  validation and explanatory status messages.
+- Added a GUI regression covering missing support, missing loads, removing
+  loads, and replacing the preview mesh; documented the requirement in the
+  README.
+- Validation: all 95 tests pass with `.venv/bin/python -m unittest discover
+  -s tests -v`.
+
+### 2026-12-07 — Remove unsupported VTK text-shadow warning
+
+**User report**
+
+The GUI emitted repeated `Text shadow is not supported with math text` VTK
+warnings while running.
+
+**AI response / outcome**
+
+- Disabled text shadow on the deformation-scale label, the only VTK text call
+  using that option, and updated its appearance test.
+- The focused test passed, and a real offscreen deformed-mesh render confirmed
+  the label still appears without the VTK math-text warning. Qt/OpenGL offscreen
+  warnings remain expected.
+
+### 2026-12-07 — Add hover feedback to load selection
+
+**User request**
+
+Use the mouse-hover mechanics for pressure and force selections.
+
+**AI response / outcome**
+
+- Pressure selection highlights the hovered connected coplanar patch; point-force
+  selection highlights the nearest candidate boundary node.
+- Reused the boundary-only hover picker and clear hover feedback on cancellation
+  or completed selection, without changing click-to-select behavior.
+- Documented the selection feedback in the README and added viewer and GUI
+  regression tests.
+- Validation: 25 focused GUI tests and the full project test suite passed with
+  `.venv/bin/python -m unittest discover -s tests -v`.
+
+### 2026-12-07 — Clear load highlights on removal
+
+**User request**
+
+Remove pressure-patch and point-node highlights when their loads are removed.
+
+**AI response / outcome**
+
+- Removing the last pressure or point force targeting the currently selected
+  patch or node clears its selection and preview highlight.
+- A highlight remains while another load still targets that same patch or node.
+- Added GUI regression coverage for both removal and duplicate-target loads;
+  all 100 project tests pass.
+
+### 2026-12-07 — Initial STL preview, stress/displacement toggle, and large-deflection scaling
+
+**User request**
+
+Allow switching between displacement and stress in the GUI viewer, show the
+initial STL in the viewer before meshing, and investigate/fix wonky results
+when applying a pressure load to the flat plane surface of `Simple_Beam.STL`
+with a fixed end.
+
+**AI response / outcome**
+
+- Added `load_stl_polydata()` and `SurfaceViewer.render_stl()` in
+  `fea/gui_viewer.py`, and updated `MainWindow` to display the selected STL on
+  startup, when changing the STL path, and when mesh inputs invalidate an
+  existing preview mesh.
+- Extended `deformed_mesh_grid()` and `SurfaceViewer.render_deformed_mesh()` to
+  attach `von_mises_stress_pa` alongside `displacement_magnitude_m`, and added a
+  **Color field** selector (`Displacement (m)` / `Von Mises stress (Pa)`) in the
+  GUI results section.
+- Diagnosed the wonky `Simple_Beam.STL` pressure-load visualization: the beam
+  is `10,000 mm x 1,000 mm x 150 mm` (`10 m x 1 m x 0.15 m`), so applying
+  default `MPa`-scale pressure over its `10 m^2` flat face produces ~15 m/MPa
+  linear deflection, and `_on_analysis_ready()` previously clamped
+  `auto_scale` to `max(1.0, auto_scale)` with a `0.1` spinbox floor. Allowed
+  scales down to `1e-6` (`6` decimals, trimmed), removed the `1.0` floor,
+  reported max displacement/stress and large-deflection warnings in the status
+  bar, and reset the camera when returning from the meter-unit deformed view to
+  the source-unit preview mesh.
+- Updated `README.md` and added focused tests in `tests/test_gui_viewer.py` and
+  `tests/test_gui.py`, plus main-thread Qt/GC cleanup in GUI test `tearDownClass`
+  methods.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all
+  105 tests; `git diff --check` passes.
+
+### 2026-12-08 — Fix dropdown colors, popup contrast, and arrow visibility
+
+**User request**
+
+Fix awkward colors on the GUI dropdown boxes.
+
+**AI response / outcome**
+
+- Separated `QComboBox` styling from `QLineEdit`/`QDoubleSpinBox` selection rules
+  in `fea/gui_theme.py` so popup selection colors use the theme's subtle
+  highlight (`#2d4164` dark, `#dce6fb` light) instead of `#426be0`.
+- Added explicit `QComboBox` `:hover`, `:on`, `:disabled`, `::drop-down`,
+  `::down-arrow` (visible theme-contrasted triangle indicator), `combobox-popup: 0`
+  for consistent macOS popup rendering, and explicit `QComboBox QAbstractItemView`
+  item hover/selected rules in both dark and light themes.
+- Synced `QComboBox`, popup view, and popup container `QPalette` roles (including
+  `Disabled` text) in `apply_professional_theme()`.
+- Added `test_dropdowns_update_palettes_and_render_visible_arrow_in_both_themes`
+  in `tests/test_gui_appearance.py` and verified all 106 tests pass.
+
+### 2026-12-08 — MPa stress display, scalar bar contrast, fixture anchors, and Y-up camera
+
+**User request**
+
+Display on-screen stress results in MPa, fix the color scale bar text colors,
+add SolidWorks-style fixture symbols to confirm fixed supports, and set `+Y` as
+the default up direction.
+
+**AI response / outcome**
+
+- Converted on-screen Von Mises stress display in `fea/gui_viewer.py` and
+  `fea/gui.py` to `MPa` (`von_mises_stress_mpa`, **Von Mises stress (MPa)**,
+  and MPa status summary) while keeping the `.npz` archive contract in Pascals.
+- Configured theme-contrasting scalar bar title and label colors (`#e6edf7` dark,
+  `#25334a` light) in `SurfaceViewer.render_deformed_mesh()`.
+- Added `_fixture_symbol()` and `_add_fixed_support_visuals()` to draw green
+  anchor cones/pads on the confirmed fixed support in both preview and deformed
+  views.
+- Set `+Y` as the default camera up vector on plotter initialization and via
+  `reset_camera_y_up()` when framing STL and mesh views.
+- Updated `README.md` and added/updated tests in `tests/test_gui_viewer.py`,
+  `tests/test_gui.py`, and `tests/test_gui_appearance.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all
+  108 tests; `git diff --check` passes.
+
+### 2026-12-08 — Restrict node and surface picking to boundary surface
+
+**User request**
+
+Fix `Could not identify the picked mesh node: picked point does not match a mesh node`
+when picking a point-load node in the GUI.
+
+**AI response / outcome**
+
+- Diagnosed that `enable_surface_point_picking()` did not restrict VTK's active
+  picker to `"boundary-surface"`, and overlay actors (`fixture-symbol-*`,
+  `pressure-arrow-*`, `point-load-*`, `hovered-point-node`) were pickable by
+  default, allowing clicks near fixtures or load arrows to return overlay
+  vertices instead of mesh nodes.
+- Marked all overlay actors in `fea/gui_viewer.py` with `pickable=False` and
+  configured `PickFromListOn()` / `AddPickList(surface_actor)` on the active
+  interactor picker in `MainWindow._toggle_picking()`.
+- Added regression assertions in `tests/test_gui.py` and
+  `tests/test_gui_viewer.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all
+  109 tests; `git diff --check` passes.
+
+### 2026-12-08 — Rewrite README for current features and workflows
+
+**User request**
+
+Completely redo the README so it is relevant and useful.
+
+**AI response / outcome**
+
+- Replaced the outdated multi-engineer status README in `README.md` with concise,
+  user- and developer-focused documentation covering installation, the desktop
+  GUI workflow, CLI commands (`run_cli.py`, `mesh_cli.py`, `plot_results.py`),
+  boundary-condition JSON and `.npz` output contracts, Python API examples,
+  module architecture, and testing.
+- Verified formatting with `git diff --check`.
+
+### 2026-12-08 — Add shear force and bending moment color fields
+
+**User request**
+
+Add shear force and bending moment to the GUI viewer color fields.
+
+**AI response / outcome**
+
+- Added `nodal_shear_and_bending_moment()` and stored `applied_forces` on
+  `AnalysisOutput` in `fea/runner.py`, integrating net nodal loads (`applied +
+  reactions`) along the mesh's primary longitudinal axis to compute transverse
+  internal shear force (`N`) and bending moment (`N*m`) at each cross-section.
+- Extended `deformed_mesh_grid()` and `SurfaceViewer.render_deformed_mesh()` in
+  `fea/gui_viewer.py` with `shear_force_n` (`Shear force (N)`) and
+  `bending_moment_nm` (`Bending moment (N*m)`), and added both options to the
+  **Color field** selector in `fea/gui.py`.
+- Updated `README.md` and added unit tests in `tests/test_runner.py`,
+  `tests/test_gui_viewer.py`, and `tests/test_gui.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all
+  110 tests; `git diff --check` passes.
+
+### 2026-12-08 — Edit applied forces, pressures, and fixtures in GUI
+
+**User request**
+
+Allow editing applied forces, pressures, and fixtures in the GUI.
+
+**AI response / outcome**
+
+- Added `FixedSupportInput` and multi-fixture/per-axis merging to
+  `build_boundary_conditions()` in `fea/gui_model.py`, deduplicating constrained
+  DOFs across shared boundary nodes.
+- Updated `SurfaceViewerState` and `SurfaceViewer` in `fea/gui_viewer.py` to
+  render multiple fixed supports and their anchor symbols, and added `QCheckBox`
+  light/dark styling in `fea/gui_theme.py`.
+- Updated `MainWindow` in `fea/gui.py` with:
+  - **Fixed support**: `X`/`Y`/`Z` axis checkboxes, multi-fixture list, **Edit
+    selected** (change constrained axes or re-pick surface), **Save fixture**,
+    **Cancel**, and **Remove selected**.
+  - **Applied loads**: **Edit selected** (and double-click) to load an applied
+    pressure or point force back into its editor to change magnitude/components,
+    unit, or target surface/node and save in place or cancel edit.
+- Updated `README.md` and added tests in `tests/test_gui_model.py`,
+  `tests/test_gui_viewer.py`, and `tests/test_gui.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all
+  114 tests; `git diff --check` passes.
+
+### 2026-12-08 — Add Reset all loads & fixtures button
+
+**User request**
+
+Add a button to reset all simulation loads and fixtures.
+
+**AI response / outcome**
+
+- Extracted shared `_clear_boundaries_and_loads()` and `_has_any_boundary_state()`
+  helpers in `fea/gui.py` and added a **Reset all loads & fixtures** button
+  (`self._reset_boundaries_button`) above **Run analysis** that clears all fixed
+  supports, applied pressures, applied point forces, pending picks/previews, edit
+  states, and stale results while keeping the preview mesh intact.
+- Updated `README.md` and added `test_reset_all_loads_and_fixtures_clears_boundary_state_and_overlays`
+  in `tests/test_gui.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 115 tests; `git diff --check` passes.
+
+### 2026-12-08 — Make text fit cleanly within GUI controls and fixture editor
+
+**User request**
+
+Make text fit within text boxes, especially when editing fixture.
+
+**AI response / outcome**
+
+- Separated fixture surface picking (`_select_surface_button` on its own full-width row) from fixture edit actions (**Save fixture** / **Cancel edit** in a dedicated 2-button row) in `fea/gui.py` so **Re-pick fixture surface** and **Cancel fixed-surface selection** no longer clip when editing a fixed support.
+- Widened the sidebar bounds (`controls` `440–488` px, `controls_scroll` `458–506` px), balanced button-row stretches, enabled word wrapping with `ElideNone` on `_fixed_list` and `_load_list`, and matched `QLineEdit` / `QComboBox` / `QDoubleSpinBox` vertical sizing in `fea/gui_theme.py` so labels, spinboxes, combo boxes, and buttons fit without clipping across normal, custom-material, load-editing, and fixture-editing states.
+- Added `test_sidebar_controls_fit_text_including_fixture_edit` in `tests/test_gui.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 116 tests; `git diff --check` passes.
+
+### 2026-12-08 — Move pressure and point-force lists into their own sections
+
+**User request**
+
+Move pressure and force loads to be just like fixture where they are in a box below the options respectively.
+
+**AI response / outcome**
+
+- Replaced the separate **Applied loads** group in `fea/gui.py` with dedicated entry lists and **Edit selected** / **Remove selected** controls inside **Pressure load** (`_pressure_list`, `_pressure_entries`) and **Point load** (`_point_force_list`, `_point_force_entries`), matching **Fixed support** via shared `_build_entry_list_controls()` and `_pop_selected_entry()` helpers.
+- Split edit/remove/cancel slots cleanly (`_edit_selected_pressure`, `_remove_selected_pressure`, `_cancel_pressure_edit`, `_edit_selected_point_force`, `_remove_selected_point_force`, `_cancel_point_edit`) and updated `README.md` and `tests/test_gui.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 116 tests; `git diff --check` passes.
+
+### 2026-12-08 — Group slight curves as one selectable surface
+
+**User request**
+
+Make it so that slight curves count as one surface.
+
+**AI response / outcome**
+
+- Updated `SurfaceRegionSelector.select_coplanar_region()` and `select_coplanar_region()` in `fea/surface_selection.py` to allow smooth slight curves (default `normal_tolerance=0.14` from seed normal, bounded by a per-edge dihedral step check `min(normal_tolerance, 0.04)`, and optional `relative_tolerance=None`) while still stopping at sharp bevels and corners, and computed an area-weighted unit `SurfaceRegion.normal`.
+- Updated `surface_pressure_loads()` in `fea/surface_selection.py` and fixture/pressure overlay visuals (`_region_triangle_normals()`) in `fea/gui_viewer.py` so forces, anchor symbols, and pressure arrows follow local per-triangle outward normals across curved patches.
+- Added `test_groups_gently_curved_surface_and_applies_local_normals` and `test_stops_at_sharp_bevel_between_faces` in `tests/test_surface_selection.py`, and updated `README.md`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 118 tests; `git diff --check` passes.
+
+### 2026-12-08 — Restore fixed-support controls and add pastel theme dropdown
+
+**User request**
+
+Fix the fixed support section to be working again in the ui. Add a dropdown for additional pastel ui colors but keep the current dark mode as the default. Include light mode as one of these color options.
+
+**AI response / outcome**
+
+- Restored the missing layout additions in `fea/gui.py` for `_select_surface_button`, `axes_row`, `_selection_status`, and `fixture_edit_row` inside the **Fixed support** (`fixedSupportSection`) group so fixed-surface picking, axis checkboxes, and edit controls render and function interactively again.
+- Parameterized `fea/gui_theme.py` around `ThemePalette` / `THEME_PALETTES` (`_build_stylesheet()`, `get_theme_palette()`, `apply_professional_theme()`) and replaced the header toggle button in `fea/gui.py` with a **Theme** dropdown (`_theme_selector`) defaulting to **Dark mode**, plus **Light mode** and five pastel palettes (**Pastel Rose**, **Pastel Sage**, **Pastel Lavender**, **Pastel Sky**, **Pastel Peach**).
+- Strengthened fixture-parenting assertions in `tests/test_gui.py`, updated theme tests in `tests/test_gui_appearance.py`, and updated `README.md`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 118 tests; `git diff --check` passes.
+
+### 2026-12-08 — Refine theme names and add dark color variants
+
+**User request**
+
+Don't label every color pastel, and add some darker variants to replace some of the options.
+
+**AI response / outcome**
+
+- Generalized `_pastel_palette()` in `fea/gui_theme.py` to `_variant_palette(..., is_dark=...)`, removed `"Pastel "` prefixes, and replaced two light options with darker themes so the **Theme** dropdown offers **Dark mode** (default), **Light mode**, **Sage**, **Lavender**, **Sky**, **Midnight Plum**, **Forest Moss**, and **Deep Ocean**.
+- Updated theme-variant assertions in `tests/test_gui_appearance.py` and `README.md`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 118 tests; `git diff --check` passes.
+
+### 2026-12-08 — Add surface-normal vs coordinate-axis direction option for distributed loads
+
+**User request**
+
+For the distributed load, add an option to make it normal to the surface or along a coordinate axis.
+
+**AI response / outcome**
+
+- Added `resolve_pressure_direction()` and `direction: str = "normal"` (`"normal"`, `"x"`, `"y"`, `"z"`) to `surface_pressure_loads()` in `fea/surface_selection.py`, added `direction_mode: str = "normal"` on `SurfacePressureInput` and forwarded it in `build_boundary_conditions()` in `fea/gui_model.py`, and updated `_add_pressure_visuals()` in `fea/gui_viewer.py` so arrows render along the surface normal or chosen coordinate axis cleanly outside the surface.
+- Added the **Direction** dropdown (`_pressure_direction`: **Normal to surface**, **X axis**, **Y axis**, **Z axis**) inside **Pressure load** in `fea/gui.py`, wired into live preview, labels, editing, resetting, and button states.
+- Added unit tests in `tests/test_surface_selection.py`, `tests/test_gui_model.py`, and `tests/test_gui.py`, and updated `README.md`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 120 tests; `git diff --check` passes.
 
 ### YYYY-MM-DD — Short topic
 

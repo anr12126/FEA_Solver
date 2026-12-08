@@ -45,6 +45,7 @@ class AnalysisOutput:
     result: SolverResult
     nodal_von_mises: np.ndarray
     archive_metadata: dict[str, Any]
+    applied_forces: np.ndarray | None = None
 
 
 def source_unit_scale(source_unit: str) -> float:
@@ -139,6 +140,107 @@ def _validate_result_path(output_path: str | Path) -> Path:
     return destination
 
 
+def _assemble_applied_forces(
+    n_nodes: int,
+    boundary_conditions: BoundaryConditions,
+) -> np.ndarray:
+    forces = np.zeros((n_nodes, 3), dtype=np.float64)
+    for load in boundary_conditions.forces:
+        unique_nodes = tuple(dict.fromkeys(load.node_ids))
+        share = np.asarray(load.components, dtype=np.float64) / len(unique_nodes)
+        forces[list(unique_nodes)] += share
+    return forces
+
+
+def nodal_shear_and_bending_moment(
+    nodes_m: np.ndarray,
+    applied_forces: np.ndarray,
+    reaction_forces: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute cross-sectional shear force (N) and bending moment (N*m) along the primary axis."""
+
+    nodes = np.asarray(nodes_m, dtype=np.float64)
+    applied = np.asarray(applied_forces, dtype=np.float64)
+    reactions = np.asarray(reaction_forces, dtype=np.float64)
+    if (
+        nodes.ndim != 2
+        or nodes.shape[1] != 3
+        or applied.shape != nodes.shape
+        or reactions.shape != nodes.shape
+        or not (
+            np.all(np.isfinite(nodes))
+            and np.all(np.isfinite(applied))
+            and np.all(np.isfinite(reactions))
+        )
+    ):
+        raise ValueError(
+            "nodes_m, applied_forces, and reaction_forces must be finite arrays of shape (n_nodes, 3)"
+        )
+
+    n_nodes = len(nodes)
+    if n_nodes < 2:
+        return np.zeros(n_nodes, dtype=np.float64), np.zeros(n_nodes, dtype=np.float64)
+
+    net_forces = applied + reactions
+    centroid = nodes.mean(axis=0)
+    centered = nodes - centroid
+    _, singular_values, vh = np.linalg.svd(centered, full_matrices=False)
+    if singular_values[0] <= np.finfo(np.float64).eps:
+        return np.zeros(n_nodes, dtype=np.float64), np.zeros(n_nodes, dtype=np.float64)
+
+    axis = vh[0]
+    major = int(np.argmax(np.abs(axis)))
+    if abs(axis[major]) >= 0.995:
+        axis = np.zeros(3, dtype=np.float64)
+        axis[major] = 1.0
+    elif axis[major] < 0:
+        axis = -axis
+
+    s = nodes @ axis
+    s_min, s_max = float(s.min()), float(s.max())
+    span = s_max - s_min
+    if span <= np.finfo(np.float64).eps:
+        return np.zeros(n_nodes, dtype=np.float64), np.zeros(n_nodes, dtype=np.float64)
+
+    station_keys = np.round((s - s_min) / span, 6)
+    unique_keys, inverse = np.unique(station_keys, return_inverse=True)
+    n_stations = len(unique_keys)
+    if n_stations <= 1:
+        return np.zeros(n_nodes, dtype=np.float64), np.zeros(n_nodes, dtype=np.float64)
+
+    asc_order = np.argsort(unique_keys)
+    station_counts = np.bincount(inverse, minlength=n_stations)
+    station_s = np.bincount(inverse, weights=s, minlength=n_stations) / station_counts
+
+    c_perp = centroid - np.dot(centroid, axis) * axis
+    nodal_moments_about_axis = np.cross(nodes - c_perp, net_forces)
+    station_f = np.zeros((n_stations, 3), dtype=np.float64)
+    station_rf = np.zeros((n_stations, 3), dtype=np.float64)
+    np.add.at(station_f, inverse, net_forces)
+    np.add.at(station_rf, inverse, nodal_moments_about_axis)
+
+    cum_f = np.zeros((n_stations, 3), dtype=np.float64)
+    cum_rf = np.zeros((n_stations, 3), dtype=np.float64)
+    running_f = np.zeros(3, dtype=np.float64)
+    running_rf = np.zeros(3, dtype=np.float64)
+    for idx in asc_order[::-1]:
+        cum_f[idx] = running_f
+        cum_rf[idx] = running_rf
+        running_f = running_f + station_f[idx]
+        running_rf = running_rf + station_rf[idx]
+
+    last_idx = asc_order[-1]
+    cum_f[last_idx] = -np.sum(station_f[asc_order[:-1]], axis=0)
+    cum_rf[last_idx] = -np.sum(station_rf[asc_order[:-1]], axis=0)
+
+    m_vec = cum_rf - np.cross(station_s[:, None] * axis[None, :], cum_f)
+    v_trans = cum_f - (cum_f @ axis)[:, None] * axis[None, :]
+    m_trans = m_vec - (m_vec @ axis)[:, None] * axis[None, :]
+    shear_n = np.linalg.norm(v_trans, axis=1)[inverse]
+    moment_nm = np.linalg.norm(m_trans, axis=1)[inverse]
+    return shear_n, moment_nm
+
+
 def analyze_mesh(
     mesh: Mesh,
     source_unit: str,
@@ -154,6 +256,7 @@ def analyze_mesh(
     meter_mesh = convert_mesh_to_meters(mesh, unit)
     result = solve_mesh(meter_mesh, material, boundary_conditions)
     von_mises = nodal_von_mises(result.nodal_stresses)
+    applied_forces = _assemble_applied_forces(len(meter_mesh.nodes), boundary_conditions)
     metadata = _metadata(unit, scale, validated_mesh_size, material)
     return AnalysisOutput(
         output_path=None,
@@ -161,6 +264,7 @@ def analyze_mesh(
         result=result,
         nodal_von_mises=von_mises,
         archive_metadata=metadata,
+        applied_forces=applied_forces,
     )
 
 

@@ -1,6 +1,7 @@
 import unittest
 
 from fea.gui_model import (
+    FixedSupportInput,
     PointForceInput,
     SurfacePressureInput,
     build_boundary_conditions,
@@ -79,6 +80,51 @@ class GuiModelTests(unittest.TestCase):
         self.assertEqual(2e9, material.youngs_modulus)
         self.assertEqual(0.25, material.poisson_ratio)
         self.assertIsNone(material.density)
+
+    def test_merges_multiple_fixed_supports_with_shared_nodes_and_partial_axes(self) -> None:
+        faces = boundary_faces(self.mesh)
+        side_seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if not all(self.mesh.nodes[node_id][2] == 0.0 for node_id in face)
+        )
+        side_region = select_coplanar_region(self.mesh, side_seed)
+        conditions = build_boundary_conditions(
+            self.mesh,
+            "m",
+            None,
+            (),
+            (),
+            fixed_supports=(
+                FixedSupportInput(self.base_region, (True, False, True)),
+                FixedSupportInput(side_region, (False, True, False)),
+            ),
+        )
+        by_node: dict[int, tuple[float | None, float | None, float | None]] = {}
+        for constraint in conditions.displacements:
+            for node_id in constraint.node_ids:
+                self.assertNotIn(node_id, by_node)
+                by_node[node_id] = constraint.components
+        shared = set(self.base_region.node_ids) & set(side_region.node_ids)
+        self.assertTrue(shared)
+        for node_id in shared:
+            self.assertEqual((0.0, 0.0, 0.0), by_node[node_id])
+        for node_id in set(self.base_region.node_ids) - shared:
+            self.assertEqual((0.0, None, 0.0), by_node[node_id])
+
+    def test_surface_pressure_axis_direction_routes_into_boundary_conditions(self) -> None:
+        conditions = build_boundary_conditions(
+            self.mesh,
+            "m",
+            self.base_region,
+            (SurfacePressureInput(self.base_region, -2.0, "MPa", direction_mode="x"),),
+            (),
+        )
+
+        self.assertEqual(2, len(conditions.forces))
+        self.assertAlmostEqual(-2_000_000.0, sum(load.components[0] for load in conditions.forces))
+        self.assertTrue(all(load.components[1] == 0.0 for load in conditions.forces))
+        self.assertTrue(all(load.components[2] == 0.0 for load in conditions.forces))
 
 
 if __name__ == "__main__":

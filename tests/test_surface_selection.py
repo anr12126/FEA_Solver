@@ -143,6 +143,103 @@ class SurfaceSelectionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "out-of-range"):
             boundary_faces(invalid)
 
+    @staticmethod
+    def _curved_beam_mesh(top_heights: tuple[float, ...]) -> Mesh:
+        nodes: list[tuple[float, float, float]] = []
+        grid: dict[tuple[int, int, int], int] = {}
+        for ix, top_y in enumerate(top_heights):
+            for iy, y in enumerate((0.0, top_y)):
+                for iz, z in enumerate((0.0, 1.0)):
+                    grid[(ix, iy, iz)] = len(nodes)
+                    nodes.append((float(ix), float(y), float(z)))
+
+        tetrahedra: list[tuple[int, int, int, int]] = []
+        for ix in range(len(top_heights) - 1):
+            b00 = grid[(ix, 0, 0)]
+            b10 = grid[(ix + 1, 0, 0)]
+            b11 = grid[(ix + 1, 0, 1)]
+            b01 = grid[(ix, 0, 1)]
+            t00 = grid[(ix, 1, 0)]
+            t10 = grid[(ix + 1, 1, 0)]
+            t11 = grid[(ix + 1, 1, 1)]
+            t01 = grid[(ix, 1, 1)]
+            tetrahedra.extend(
+                (
+                    (b00, b10, t10, t11),
+                    (b00, b10, b11, t11),
+                    (b00, t00, t10, t11),
+                    (b00, t00, t01, t11),
+                    (b00, b01, b11, t11),
+                    (b00, b01, t01, t11),
+                )
+            )
+        return Mesh(nodes=tuple(nodes), tetrahedra=tuple(tetrahedra))
+
+    def test_groups_gently_curved_surface_and_applies_local_normals(self) -> None:
+        mesh = self._curved_beam_mesh((1.0, 1.15, 1.15, 1.0))
+        faces = boundary_faces(mesh)
+        top_cells = [
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(mesh.nodes[node_id][1] >= 1.0 for node_id in face)
+        ]
+        self.assertEqual(6, len(top_cells))
+
+        region = select_coplanar_region(mesh, top_cells[0])
+
+        self.assertEqual(tuple(top_cells), region.cell_ids)
+        self.assertGreater(region.normal[1], 0.99)
+
+        flat_only = select_coplanar_region(
+            mesh,
+            top_cells[0],
+            relative_tolerance=1e-8,
+            normal_tolerance=1e-6,
+        )
+        self.assertEqual(2, len(flat_only.cell_ids))
+
+        loads = surface_pressure_loads(mesh, region, -1000.0)
+        total_fx = sum(load.components[0] for load in loads)
+        total_fy = sum(load.components[1] for load in loads)
+        self.assertAlmostEqual(0.0, total_fx, places=6)
+        self.assertLess(total_fy, -2900.0)
+
+    def test_stops_at_sharp_bevel_between_faces(self) -> None:
+        mesh = self._curved_beam_mesh((1.0, 1.0, 1.5))
+        faces = boundary_faces(mesh)
+        flat_top_seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(
+                mesh.nodes[node_id][1] == 1.0 and mesh.nodes[node_id][0] <= 1.0
+                for node_id in face
+            )
+        )
+
+        region = select_coplanar_region(mesh, flat_top_seed)
+
+        self.assertEqual(2, len(region.cell_ids))
+
+    def test_surface_pressure_along_coordinate_axis_applies_axis_loads(self) -> None:
+        mesh = self._curved_beam_mesh((1.0, 1.15, 1.15, 1.0))
+        faces = boundary_faces(mesh)
+        top_seed = next(
+            cell_id
+            for cell_id, face in enumerate(faces)
+            if all(mesh.nodes[node_id][1] >= 1.0 for node_id in face)
+        )
+        region = select_coplanar_region(mesh, top_seed)
+
+        loads = surface_pressure_loads(mesh, region, -1000.0, direction="y")
+
+        self.assertEqual(6, len(loads))
+        self.assertTrue(all(load.components[0] == 0.0 for load in loads))
+        self.assertTrue(all(load.components[2] == 0.0 for load in loads))
+        self.assertAlmostEqual(-1000.0 * region.area, sum(load.components[1] for load in loads))
+
+        with self.assertRaisesRegex(ValueError, "direction"):
+            surface_pressure_loads(mesh, region, 100.0, direction="diagonal")
+
 
 if __name__ == "__main__":
     unittest.main()
