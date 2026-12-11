@@ -152,6 +152,8 @@ class GuiInteractionTests(unittest.TestCase):
             archive_metadata={},
         )
         try:
+            window._render_deformed_mesh()
+            self.assertFalse(window._clear_measurement_button.isEnabled())
             with (
                 patch.object(
                     window.plotter,
@@ -160,15 +162,45 @@ class GuiInteractionTests(unittest.TestCase):
                 patch.object(window.plotter, "disable_picking"),
             ):
                 window._toggle_measurement()
-                self.assertEqual("point", enable.call_args.kwargs["picker"])
+                self.assertEqual("cell", enable.call_args.kwargs["picker"])
+                self.assertTrue(enable.call_args.kwargs["use_picker"])
+                self.assertTrue(window._viewer._hover_picker._pick_points)
+                window._set_hovered_point_node(1)
+                self.assertIn("hovered-point-node", window.plotter.actors)
                 window._on_pick(np.array((0.0, 0.0, 0.0)))
+                self.assertTrue(window._clear_measurement_button.isEnabled())
                 self.assertIn("Pick the second", window._measurement_status.text())
                 window._on_pick(np.array((0.003, 0.004, 0.0)))
 
+            self.assertNotIn("hovered-point-node", window.plotter.actors)
             self.assertIn("Distance: 5 mm", window._measurement_status.text())
             self.assertEqual([0, 1], window._measurement_node_ids)
             self.assertFalse(window._picking_enabled)
             self.assertIn("measurement-line", window.plotter.actors)
+            self.assertIn("measurement-points", window.plotter.actors)
+            self.assertTrue(window._clear_measurement_button.isEnabled())
+
+            window._clear_measurement_button.click()
+            self.assertEqual([], window._measurement_node_ids)
+            self.assertNotIn("measurement-line", window.plotter.actors)
+            self.assertNotIn("measurement-points", window.plotter.actors)
+            self.assertFalse(window._clear_measurement_button.isEnabled())
+            self.assertIn("Pick two mesh nodes", window._measurement_status.text())
+
+            with (
+                patch.object(window.plotter, "enable_surface_point_picking"),
+                patch.object(window.plotter, "disable_picking"),
+            ):
+                window._toggle_measurement()
+                window._on_pick(np.array((0.0, 0.0, 0.0)))
+                self.assertIn("measurement-points", window.plotter.actors)
+                self.assertTrue(window._clear_measurement_button.isEnabled())
+                window._clear_measurement_button.click()
+
+            self.assertFalse(window._picking_enabled)
+            self.assertEqual([], window._measurement_node_ids)
+            self.assertNotIn("measurement-points", window.plotter.actors)
+            self.assertFalse(window._clear_measurement_button.isEnabled())
         finally:
             window.close()
 
@@ -215,47 +247,108 @@ class GuiInteractionTests(unittest.TestCase):
         window._surface_faces = selector.faces
         window._surface = surface_polydata(mesh, selector.faces)
         try:
+            window.show()
+            self.application.processEvents()
+            self.assertGreater(window._probe_table.width(), 600)
             window._render_deformed_mesh()
             with (
                 patch.object(window.plotter, "enable_surface_point_picking") as enable,
                 patch.object(window.plotter, "disable_picking"),
             ):
                 window._toggle_probe()
-                self.assertEqual("point", enable.call_args.kwargs["picker"])
+                self.assertEqual("cell", enable.call_args.kwargs["picker"])
+                self.assertTrue(enable.call_args.kwargs["use_picker"])
+                self.assertTrue(window._viewer._hover_picker._pick_points)
+                window._set_hovered_point_node(1)
+                self.assertIn("hovered-point-node", window.plotter.actors)
+                expected_pos = np.asarray(mesh.nodes[1]) + displacements[1]
+                hover_bounds = window.plotter.actors["hovered-point-node"].GetBounds()
+                self.assertTrue(
+                    np.allclose(hover_bounds[::2], expected_pos, atol=1e-6)
+                )
+                self.assertTrue(window._probe_hover_card.isVisible())
+                self.assertEqual("NODE 1", window._probe_hover_card._header.text())
+                self.assertEqual("1 MPa", window._probe_hover_card._stress_value.text())
+                self.assertEqual("1 mm", window._probe_hover_card._disp_value.text())
+                self.assertEqual("1, 0, 0 mm", window._probe_hover_card._vector_value.text())
+
+                window._probe_stress_unit.setCurrentText("kPa")
+                self.assertEqual("1000 kPa", window._probe_hover_card._stress_value.text())
+                window._probe_stress_unit.setCurrentText("MPa")
+
                 window._probe_entity.setCurrentIndex(1)
                 self.assertEqual("cell", enable.call_args.kwargs["picker"])
+                self.assertFalse(window._viewer._hover_picker._pick_points)
+                self.assertNotIn("hovered-point-node", window.plotter.actors)
+                self.assertFalse(window._probe_hover_card.isVisible())
                 window._cancel_picking()
             window._probe_entity.setCurrentIndex(0)
 
             node_pick = np.asarray(mesh.nodes[1]) + displacements[1]
             window._on_probe_pick(node_pick)
 
-            self.assertEqual(1, window._probe_table.rowCount())
+            self.assertEqual(2, window._probe_table.rowCount())
+            self.assertEqual("Displacement", window._probe_table.item(0, 1).text())
+            self.assertEqual("Stress", window._probe_table.item(1, 1).text())
             self.assertIn("X=1", window._probe_status.text())
             self.assertIn("Magnitude=1 mm", window._probe_status.text())
-
-            window._probe_quantity.setCurrentIndex(1)
-            window._on_probe_pick(node_pick)
-            self.assertEqual(2, window._probe_table.rowCount())
             self.assertIn("Von Mises=1 MPa", window._probe_status.text())
 
             window._probe_entity.setCurrentIndex(1)
             element_pick = np.mean(np.asarray(mesh.nodes), axis=0)
-            window._probe_quantity.setCurrentIndex(0)
-            window._on_probe_pick(element_pick)
-            self.assertEqual(3, window._probe_table.rowCount())
-            self.assertIn("Magnitude=0.25 mm", window._probe_status.text())
-
-            window._probe_quantity.setCurrentIndex(1)
             window._on_probe_pick(element_pick)
             self.assertEqual(4, window._probe_table.rowCount())
+            self.assertEqual("Displacement", window._probe_table.item(2, 1).text())
+            self.assertEqual("Stress", window._probe_table.item(3, 1).text())
+            self.assertIn("Magnitude=0.25 mm", window._probe_status.text())
             self.assertIn("xx=2", window._probe_status.text())
             self.assertIn("Von Mises=2 MPa", window._probe_status.text())
+
+            # Selecting an earlier node row in the probe table moves the 3D highlight to that node.
+            window._probe_table.selectRow(0)
+            self.assertEqual(("node", 1), window._probe_marker)
+            self.assertIn("probe-selection-marker", window.plotter.actors)
+            marker_bounds = window.plotter.actors["probe-selection-marker"].GetBounds()
+            self.assertTrue(
+                np.allclose(marker_bounds[::2], np.asarray(mesh.nodes[1]) + displacements[1], atol=1e-6)
+            )
+
+            window._probe_table.selectRow(3)
+            self.assertEqual(("element", 0), window._probe_marker)
+            elem_bounds = window.plotter.actors["probe-selection-marker"].GetBounds()
+            expected_elem_center = np.mean(np.asarray(mesh.nodes) + displacements, axis=0)
+            self.assertTrue(
+                np.allclose(elem_bounds[::2], expected_elem_center, atol=1e-6)
+            )
 
             window._clear_probe_table()
             self.assertEqual(0, window._probe_table.rowCount())
             self.assertFalse(window._probe_clear_button.isEnabled())
             self.assertNotIn("probe-selection-marker", window.plotter.actors)
+
+            window._probe_entity.setCurrentIndex(0)
+            window._result_field.setCurrentIndex(4)
+            self.assertIn("boundary-surface", window.plotter.actors)
+            self.assertNotIn("deformed-mesh", window.plotter.actors)
+            with (
+                patch.object(window.plotter, "enable_surface_point_picking"),
+                patch.object(window.plotter, "disable_picking"),
+            ):
+                window._toggle_probe()
+                window._viewer._hover_picker._last_qt_position = QtCore.QPoint(180, 140)
+                window._set_hovered_point_node(1)
+                self.assertTrue(window._probe_hover_card.isVisible())
+                hover_bounds = window.plotter.actors["hovered-point-node"].GetBounds()
+                self.assertTrue(
+                    np.allclose(hover_bounds[::2], np.asarray(mesh.nodes[1]), atol=1e-6)
+                )
+                window._interactor_hover_filter.eventFilter(
+                    window.plotter.interactor,
+                    QtCore.QEvent(QtCore.QEvent.Type.Leave),
+                )
+                self.assertIsNone(window._hovered_point_node)
+                self.assertFalse(window._probe_hover_card.isVisible())
+                window._cancel_picking()
         finally:
             window.close()
 
@@ -375,7 +468,28 @@ class GuiInteractionTests(unittest.TestCase):
             deformed_dataset = window.plotter.actors["deformed-mesh"].mapper.dataset
             self.assertEqual("bending_moment_nm", deformed_dataset.active_scalars_name)
 
+            window._result_field.setCurrentIndex(4)
+            self.assertEqual("none", window._result_field.currentData())
+            self.assertFalse(window._deformation_scale.isEnabled())
+            self.assertNotIn("deformed-mesh", window.plotter.actors)
+            self.assertNotIn("deformation-scale-label", window.plotter.actors)
+            self.assertIn("boundary-surface", window.plotter.actors)
+            self.assertTrue(np.allclose(np.asarray(mesh.nodes), window._displayed_model_nodes()))
+
+            window._mesh = Mesh(
+                nodes=tuple((x * 1000.0, y * 1000.0, z * 1000.0) for x, y, z in mesh.nodes),
+                tetrahedra=mesh.tetrahedra,
+            )
+            window._surface_faces = selector.faces
+            window._surface = surface_polydata(window._mesh, selector.faces)
+            window._render_deformed_mesh()
+            none_bounds = window.plotter.actors["boundary-surface"].GetBounds()
+            self.assertAlmostEqual(10.0, none_bounds[1], places=5)
+            window._mesh = mesh
+            window._surface = surface_polydata(mesh, selector.faces)
+
             window._result_field.setCurrentIndex(0)
+            self.assertTrue(window._deformation_scale.isEnabled())
             deformed_dataset = window.plotter.actors["deformed-mesh"].mapper.dataset
             self.assertEqual("displacement_magnitude_m", deformed_dataset.active_scalars_name)
 
@@ -978,6 +1092,30 @@ class GuiInteractionTests(unittest.TestCase):
                 picker.GetPickList().GetItemAsObject(0),
             )
             self.assertFalse(window.plotter.actors["fixture-symbol-0"].GetPickable())
+
+            occluded_picker = Mock()
+            occluded_picker.GetCellId.return_value = -1
+            occluded_picker.GetPointId.return_value = 3
+            window._on_pick(np.array((0.0, 0.0, 1.0)), occluded_picker)
+            self.assertIn("Could not identify the picked mesh node", window._status.text())
+            self.assertIsNone(window._selected_point_node)
+
+            window._toggle_picking("point")
+            front_picker = Mock()
+            front_picker.GetCellId.return_value = 0
+            front_picker.GetPointId.return_value = 2
+            window._on_pick(np.array((0.2, 0.5, 0.0)), front_picker)
+            self.assertEqual(2, window._selected_point_node)
+
+            # Verify surface selection honors the exact intersected triangle from
+            # picker.GetCellId() even when picked coordinates sit closer to another face.
+            window._toggle_picking("pressure")
+            window._set_hovered_surface_cell(2)
+            hovered_cells = window._hovered_surface_region.cell_ids
+            edge_picker = Mock()
+            edge_picker.GetCellId.return_value = 2
+            window._on_pick(np.array((0.2, 0.2, 0.0)), edge_picker)
+            self.assertEqual(hovered_cells, window._selected_pressure_region.cell_ids)
         finally:
             window.close()
 
@@ -1403,6 +1541,100 @@ class GuiInteractionTests(unittest.TestCase):
                 self.assertIs(signal.getsignal(signal.SIGINT), signal.SIG_DFL)
         finally:
             signal.signal(signal.SIGINT, original_handler)
+
+    def test_view_cube_aligns_planes_isometric_views_and_rotates_via_drag(self) -> None:
+        window = MainWindow()
+        try:
+            window.show()
+            self.application.processEvents()
+            cube = window._view_cube
+            self.assertIsNotNone(cube)
+            self.assertEqual(26, len(cube.targets))
+            self.assertIs(cube.axes_actor, window._axes_actor)
+            self.assertTrue(window._axes_actor.GetVisibility())
+
+            # Align to Top (+Y) plane.
+            cube.align_to_target("face_top")
+            camera = window.plotter.camera
+            top_dir = np.asarray(camera.position) - np.asarray(camera.focal_point)
+            top_dir /= np.linalg.norm(top_dir)
+            self.assertTrue(np.allclose(top_dir, (0.0, 1.0, 0.0), atol=1e-5))
+            self.assertIn("Top", window._status.text())
+
+            # Home (Iso) aligns to canonical isometric corner (+1, +1, +1).
+            window._home_view_button.click()
+            iso_dir = np.asarray(camera.position) - np.asarray(camera.focal_point)
+            iso_dir /= np.linalg.norm(iso_dir)
+            expected_iso = np.array((1.0, 1.0, 1.0)) / np.sqrt(3.0)
+            self.assertTrue(np.allclose(iso_dir, expected_iso, atol=1e-5))
+            self.assertIn("Isometric", window._status.text())
+
+            # Mouse click on cube upper bevel from Front aligns to Top-Front.
+            interactor = window.plotter.interactor
+            cx = int(0.875 * interactor.width())
+            cy = int((1.0 - 0.855) * interactor.height())
+            cube.align_to_target("face_front")
+            window._status.setText("reset")
+            edge_pt = QtCore.QPointF(cx, cy - int(0.054 * interactor.height()))
+            self.application.sendEvent(
+                interactor,
+                QtGui.QMouseEvent(
+                    QtCore.QEvent.Type.MouseButtonPress,
+                    edge_pt,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+            self.application.sendEvent(
+                interactor,
+                QtGui.QMouseEvent(
+                    QtCore.QEvent.Type.MouseButtonRelease,
+                    edge_pt,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.MouseButton.NoButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+            self.assertEqual("View aligned: Top-Front.", window._status.text())
+
+            # Dragging on cube orbits the model camera smoothly.
+            center_pt = QtCore.QPointF(cx, cy)
+            before_drag = np.asarray(camera.position, dtype=np.float64).copy()
+            self.application.sendEvent(
+                interactor,
+                QtGui.QMouseEvent(
+                    QtCore.QEvent.Type.MouseButtonPress,
+                    center_pt,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+            self.application.sendEvent(
+                interactor,
+                QtGui.QMouseEvent(
+                    QtCore.QEvent.Type.MouseMove,
+                    QtCore.QPointF(cx + 28, cy + 14),
+                    QtCore.Qt.MouseButton.NoButton,
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+            self.application.sendEvent(
+                interactor,
+                QtGui.QMouseEvent(
+                    QtCore.QEvent.Type.MouseButtonRelease,
+                    QtCore.QPointF(cx + 28, cy + 14),
+                    QtCore.Qt.MouseButton.LeftButton,
+                    QtCore.Qt.MouseButton.NoButton,
+                    QtCore.Qt.KeyboardModifier.NoModifier,
+                ),
+            )
+            after_drag = np.asarray(camera.position, dtype=np.float64)
+            self.assertFalse(np.allclose(before_drag, after_drag))
+        finally:
+            window.close()
 
 
 if __name__ == "__main__":

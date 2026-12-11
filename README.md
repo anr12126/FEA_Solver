@@ -5,7 +5,7 @@
 ## Features
 
 - **STL-to-tetrahedral meshing**: Uses Gmsh to mesh binary or ASCII STL files into linear 4-node tetrahedral elements (`m`, `mm`, or `in` source units converted to meters before solving).
-- **Desktop GUI**: Preview STL geometry (`+Y` up by default), mesh in a cancellable background process, pick planar or gently curved fixed supports (with green anchor symbols) and pressure patches or boundary point-load nodes with live hover highlights, measure distances between mesh nodes in the selected STL length unit, and inspect node or element displacement/stress values in a clearable comparison table. Input controls scroll the sidebar without changing values under the pointer, and unfinished load-arrow previews disappear when their editor loses focus. Switch between displacement (`m`), Von Mises stress (`MPa`), shear force (`N`), and bending moment (`N*m`) on the deformed mesh, choose between **Dark mode** (default), **Light mode**, and additional light/dark color themes (`Sage`, `Lavender`, `Sky`, `Midnight Plum`, `Forest Moss`, `Deep Ocean`) from the header **Theme** dropdown, and export `.npz` results.
+- **Desktop GUI**: Preview STL geometry (`+Y` up by default) with an interactive Fusion-inspired **ViewCube + XYZ triad** overlay (drag the cube to orbit, click faces/edges/corners or **Home (Iso)** to snap to orthogonal, dimetric, or isometric views), mesh in a cancellable background process, pick planar or gently curved fixed supports (with compact green anchor symbols) and pressure patches or boundary point-load nodes with live hover highlights, measure distances between mesh nodes in the selected STL length unit, and inspect node or element displacement/stress values in a clearable comparison table. Input controls scroll the sidebar without changing values under the pointer, and unfinished load-arrow previews disappear when their editor loses focus. Switch between displacement (`m`), Von Mises stress (`MPa`), shear force (`N`), and bending moment (`N*m`) on the deformed mesh, choose between **Dark mode** (default), **Light mode**, and additional light/dark color themes (`Sage`, `Lavender`, `Sky`, `Midnight Plum`, `Forest Moss`, `Deep Ocean`) from the header **Theme** dropdown, and export `.npz` results.
 - **Sparse linear-elastic solver**: SciPy CSR stiffness assembly and sparse LU solve returning nodal displacements, element strains/stresses, volume-weighted nodal stresses, reaction forces, and nodal Von Mises stress.
 - **CLI pipeline**: Standalone commands for meshing ([`mesh_cli.py`](mesh_cli.py)), solving ([`run_cli.py`](run_cli.py)), and rendering static 3D plots ([`plot_results.py`](plot_results.py)).
 
@@ -32,7 +32,7 @@ Press **Ctrl+C** in the launching terminal to exit.
 
 ### GUI Workflow
 
-1. **Model & Meshing**: [`Simple_Beam.STL`](Simple_Beam.STL) is preselected and displayed in the 3D viewer (`+Y` up). Choose the STL source length unit (`mm`, `m`, or `in`) and maximum mesh size (in source units), then click **Generate preview mesh** (click **Cancel** to abort meshing). After meshing, use **Measure distance** to pick two mesh nodes; the distance uses the selected STL length unit.
+1. **Model & Meshing**: [`Simple_Beam.STL`](Simple_Beam.STL) is preselected and displayed in the 3D viewer (`+Y` up). Choose the STL source length unit (`mm`, `m`, or `in`) and maximum mesh size (in source units), then click **Generate preview mesh** (click **Cancel** to abort meshing). After meshing, use **Measure distance** to pick two mesh nodes (with hover node highlighting; the distance uses the selected STL length unit), and click **Remove line** to clear the drawn measurement line and markers.
 2. **Material**: Select `aluminum` ($E = 69\text{ GPa}$, $\nu = 0.33$), `steel` ($E = 200\text{ GPa}$, $\nu = 0.3$), or `custom`. Editing Young's modulus (`GPa`, `MPa`, `Pa`, `psi`, `ksi`) or Poisson's ratio switches presets to `custom`; changing modulus units preserves the physical value.
 3. **Fixed Support**: Check which axes (`X`, `Y`, `Z`) to constrain, click **Add fixed surface**, hover to highlight a connected planar or gently curved surface, and click to add the fixture. Multiple fixed surfaces are supported, and green anchor symbols confirm each locked support. Select an entry in the **Fixed support** list to **Edit selected** (change constrained axes or re-pick its surface) or **Remove selected**.
 4. **Loads**:
@@ -40,9 +40,9 @@ Press **Ctrl+C** in the launching terminal to exit.
    - **Point load**: Click **Pick point-load node**, hover/click a boundary node, enter X/Y/Z components (`N`, `kN`, `lbf`), preview the arrow, and click **Add point force**. Select an entry in the **Point load** list below (or double-click it) to **Edit selected** (update components, unit, or node) or **Remove selected**.
    - Click **Reset all loads & fixtures** to clear all applied forces, pressures, fixed supports, and pending picks at once while keeping the generated mesh.
 5. **Solve & Inspect**: **Run analysis** enables once a mesh, fixed support, and at least one load exist. After solving in the background:
-   - Switch **Color field** between **Displacement (m)**, **Von Mises stress (MPa)**, **Shear force (N)**, and **Bending moment (N*m)**.
-   - Adjust **Display exaggeration** (auto-scaled to 10% of model size, including values below `1x` for large deflections).
-   - Choose **Node** or **Element**, select **Displacement** or **Stress**, then click **Probe results** and pick locations in the viewer. Displacement components use the selected STL length unit; stress components and Von Mises values use the selected probe stress unit. Each probe is added to the comparison table, which can be cleared.
+   - Switch **Color field** between **Displacement (m)**, **Von Mises stress (MPa)**, **Shear force (N)**, **Bending moment (N*m)**, and **None (loads & fixtures)** (shows the undeformed model with only its applied loads and fixtures).
+   - Adjust **Display exaggeration** (auto-scaled to 10% of model size, including values below `1x` for large deflections; disabled in **None (loads & fixtures)** view).
+   - Choose **Node** or **Element** and stress unit (`MPa`, `kPa`, `Pa`, `psi`), then click **Probe results** to inspect both displacement and stress together. Hovering over nodes highlights the target node and displays a floating readout card with Von Mises stress and displacement (`Magnitude` and `X, Y, Z`) directly over the cursor; clicking records both displacement and stress in the full-width, theme-matched **Probed Results** table below the 3D viewport, which can be resized via the splitter or cleared.
    - Click **Save results...** to write a self-contained `.npz` archive (nothing is written until you export).
 
 ## Command-Line Usage
@@ -163,6 +163,7 @@ print(analysis.nodal_von_mises.max())  # Pa
 | [`fea/gui_viewer.py`](fea/gui_viewer.py) | PyVista rendering, load/fixture overlays, boundary picking & hover |
 | [`fea/gui_theme.py`](fea/gui_theme.py) | Light and dark workspace stylesheets and widget palettes |
 | [`fea/gui_workers.py`](fea/gui_workers.py) | Cancellable mesh subprocess and background solve/save workers |
+| [`fea/view_cube.py`](fea/view_cube.py) | Interactive Fusion-inspired ViewCube + coordinate axes overlay |
 
 Further specifications: [`MESH_FORMAT.md`](MESH_FORMAT.md) and [`docs/specs/engineer-3-solver.md`](docs/specs/engineer-3-solver.md).
 

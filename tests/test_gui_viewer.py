@@ -3,6 +3,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import numpy as np
+import pyvista as pv
 
 from fea.gui_viewer import (
     SurfaceHoverPicker,
@@ -197,6 +198,39 @@ class GuiViewerTests(unittest.TestCase):
         self.assertEqual("bending_moment_nm", kwargs["scalars"])
         self.assertEqual("Bending moment (N*m)", kwargs["scalar_bar_args"]["title"])
 
+        plotter.reset_mock()
+        mm_mesh = Mesh(
+            nodes=tuple((x * 1000.0, y * 1000.0, z * 1000.0) for x, y, z in mesh.nodes),
+            tetrahedra=mesh.tetrahedra,
+        )
+        mm_state = SurfaceViewerState(
+            mesh=mm_mesh,
+            surface=surface_polydata(mm_mesh, faces),
+            surface_faces=faces,
+            fixed_region=None,
+            selected_pressure_region=None,
+            hovered_surface_region=None,
+            hovered_point_node=None,
+            point_forces=(),
+            pressures=(),
+            point_force_preview=None,
+            pressure_preview=None,
+            dark_mode=True,
+        )
+        undeformed_grid = viewer.render_deformed_mesh(
+            mesh,
+            np.ones((4, 3)) * 0.25,
+            5.0,
+            mm_state,
+            display_field="none",
+        )
+        kwargs = plotter.add_mesh.call_args.kwargs
+        self.assertEqual("boundary-surface", kwargs["name"])
+        self.assertFalse(kwargs["show_scalar_bar"])
+        rendered_surface = plotter.add_mesh.call_args.args[0]
+        self.assertTrue(np.allclose(rendered_surface.points, np.asarray(mesh.nodes)))
+        self.assertTrue(np.allclose(undeformed_grid.points, np.asarray(mesh.nodes)))
+
     def test_fixture_symbol_sits_outside_fixed_surface_and_renders_anchors(self) -> None:
         symbol = _fixture_symbol(
             np.zeros(3),
@@ -333,23 +367,61 @@ class GuiViewerTests(unittest.TestCase):
         plotter = Mock()
         plotter.actors = {"boundary-surface": object()}
         plotter.iren.add_observer.return_value = 17
-        point_picker = Mock()
-        point_picker.GetPointId.return_value = 3
+        cell_picker = Mock()
+        cell_picker.GetCellId.return_value = 1
+        cell_picker.GetPointId.return_value = 3
         on_hover = Mock()
         interactor = Mock()
         interactor.GetEventPosition.return_value = (20, 40)
         hover_picker = SurfaceHoverPicker(plotter)
 
-        with patch("fea.gui_viewer.vtkPointPicker", return_value=point_picker):
+        with patch("fea.gui_viewer.vtkCellPicker", return_value=cell_picker):
             hover_picker.start_point_hover(on_hover)
             hover_picker._on_mouse_move(interactor, "MouseMoveEvent")
 
-        point_picker.SetTolerance.assert_called_once_with(0.025)
-        point_picker.Pick.assert_called_once_with(20, 40, 0.0, plotter.renderer)
+        cell_picker.SetTolerance.assert_called_once_with(0.005)
+        cell_picker.Pick.assert_called_once_with(20, 40, 0.0, plotter.renderer)
         on_hover.assert_called_once_with(3)
+
+        cell_picker.GetCellId.return_value = -1
+        hover_picker._on_mouse_move(interactor, "MouseMoveEvent")
+        self.assertEqual(-1, on_hover.call_args.args[0])
+
         plotter.iren.remove_observer.assert_not_called()
         hover_picker.stop()
         plotter.iren.remove_observer.assert_called_once_with(17)
+
+    def test_point_hover_picker_ignores_occluded_nodes_behind_front_surface(self) -> None:
+        # Thin tet with front triangle (0, 1, 2) at z=1.0 and occluded back apex 3 at z=0.99.
+        nodes = (
+            (0.0, 0.0, 1.0),
+            (2.0, 0.0, 1.0),
+            (0.0, 2.0, 1.0),
+            (0.6, 0.6, 0.99),
+        )
+        mesh = Mesh(nodes=nodes, tetrahedra=((0, 1, 2, 3),))
+        faces = boundary_faces(mesh)
+        plotter = pv.Plotter(off_screen=True, window_size=(400, 400))
+        try:
+            actor = plotter.add_mesh(surface_polydata(mesh, faces), name="boundary-surface")
+            self.assertIsNotNone(actor)
+            plotter.camera_position = [(0.6, 0.6, 5.0), (0.6, 0.6, 0.0), (0, 1, 0)]
+            plotter.render()
+            hovered: list[int] = []
+            hover_picker = SurfaceHoverPicker(plotter)
+            hover_picker.start_point_hover(hovered.append)
+            self.assertIsNotNone(hover_picker._picker)
+            hover_picker._picker.Pick(200, 200, 0.0, plotter.renderer)
+            picked = (
+                hover_picker._picker.GetPointId()
+                if hover_picker._picker.GetCellId() >= 0
+                else -1
+            )
+            self.assertIn(picked, (0, 1, 2))
+            self.assertNotEqual(3, picked)
+            hover_picker.stop()
+        finally:
+            plotter.close()
 
     def test_hovered_point_marker_is_added_and_removed(self) -> None:
         plotter = Mock()
@@ -380,6 +452,48 @@ class GuiViewerTests(unittest.TestCase):
             "hovered-point-node",
             render=False,
         )
+
+    def test_fixture_symbols_use_compact_scale(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        faces = boundary_faces(mesh)
+        fixed_region = select_coplanar_region(mesh, 0)
+        state = SurfaceViewerState(
+            mesh=mesh,
+            surface=surface_polydata(mesh, faces),
+            surface_faces=faces,
+            fixed_region=fixed_region,
+            selected_pressure_region=None,
+            hovered_surface_region=None,
+            hovered_point_node=None,
+            point_forces=(),
+            pressures=(),
+            point_force_preview=None,
+            pressure_preview=None,
+            dark_mode=True,
+        )
+        plotter = Mock()
+        plotter.actors = {}
+        viewer = SurfaceViewer(plotter)
+
+        viewer.render_surface(state)
+
+        fixture_calls = [
+            call for call in plotter.add_mesh.call_args_list
+            if call.kwargs.get("name") == "fixture-symbol-0"
+        ]
+        self.assertEqual(1, len(fixture_calls))
+        symbol_mesh = fixture_calls[0].args[0]
+        model_size = float(np.linalg.norm(np.ptp(np.asarray(mesh.nodes), axis=0)))
+        symbol_span = float(np.linalg.norm(np.diff(np.asarray(symbol_mesh.bounds).reshape(3, 2), axis=1)))
+        self.assertLess(symbol_span, model_size * 0.05)
 
 
 if __name__ == "__main__":

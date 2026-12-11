@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
 import pyvista as pv
+from PySide6 import QtCore
 from pyvistaqt import QtInteractor
-from vtkmodules.vtkRenderingCore import vtkCellPicker, vtkPointPicker
+from vtkmodules.vtkRenderingCore import vtkCellPicker
 from vtkmodules.vtkRenderingUI import vtkGenericRenderWindowInteractor
 
 from .gui_model import PointForceInput, SurfacePressureInput
@@ -379,29 +380,48 @@ class SurfaceHoverPicker:
 
     def __init__(self, plotter: QtInteractor) -> None:
         self._plotter = plotter
-        self._picker: vtkCellPicker | vtkPointPicker | None = None
+        self._picker: vtkCellPicker | None = None
         self._observer_id: int | None = None
         self._on_hover: Callable[[int], None] | None = None
         self._pick_points = False
+        self._last_qt_position: QtCore.QPoint | None = None
+
+    @property
+    def last_qt_position(self) -> QtCore.QPoint | None:
+        return self._last_qt_position
+
+    def clear_cursor_position(self) -> None:
+        self._last_qt_position = None
 
     def start_surface_hover(self, on_cell_hover: Callable[[int], None]) -> None:
         self._start(vtkCellPicker(), on_cell_hover, pick_points=False)
 
-    def start_point_hover(self, on_point_hover: Callable[[int], None]) -> None:
-        self._start(vtkPointPicker(), on_point_hover, pick_points=True)
+    def start_point_hover(
+        self,
+        on_point_hover: Callable[[int], None],
+        *,
+        actor_name: str = "boundary-surface",
+    ) -> None:
+        self._start(
+            vtkCellPicker(),
+            on_point_hover,
+            pick_points=True,
+            actor_name=actor_name,
+        )
 
     def _start(
         self,
-        picker: vtkCellPicker | vtkPointPicker,
+        picker: vtkCellPicker,
         on_hover: Callable[[int], None],
         *,
         pick_points: bool,
+        actor_name: str = "boundary-surface",
     ) -> None:
         self.stop()
-        surface_actor = self._plotter.actors.get("boundary-surface")
+        surface_actor = self._plotter.actors.get(actor_name)
         if surface_actor is None:
             return
-        picker.SetTolerance(0.025 if pick_points else 0.005)
+        picker.SetTolerance(0.005)
         picker.PickFromListOn()
         picker.AddPickList(surface_actor)
         self._picker = picker
@@ -419,6 +439,37 @@ class SurfaceHoverPicker:
         self._picker = None
         self._on_hover = None
         self._pick_points = False
+        self._last_qt_position = None
+
+    def _vtk_to_qt_pos(self, vtk_x: float, vtk_y: float) -> QtCore.QPoint | None:
+        interactor = getattr(self._plotter, "interactor", None)
+        render_window = getattr(self._plotter, "render_window", None)
+        if interactor is None or render_window is None:
+            return None
+        try:
+            widget_w = int(interactor.width())
+            widget_h = int(interactor.height())
+            rw_size = render_window.GetSize()
+            rw_h = int(rw_size[1])
+            dpr = (
+                float(interactor.devicePixelRatioF())
+                if hasattr(interactor, "devicePixelRatioF")
+                else 1.0
+            )
+        except (TypeError, ValueError, AttributeError):
+            return None
+        if widget_w <= 0 or widget_h <= 0:
+            return None
+        if rw_h > 0 and abs(rw_h - widget_h * dpr) <= 4 and dpr > 0:
+            qt_x = round(vtk_x / dpr)
+            qt_y = round((rw_h - 1.0 - vtk_y) / dpr)
+        else:
+            qt_x = round(vtk_x)
+            qt_y = round(widget_h - 1.0 - vtk_y)
+        return QtCore.QPoint(
+            max(0, min(qt_x, widget_w)),
+            max(0, min(qt_y, widget_h)),
+        )
 
     def _on_mouse_move(
         self,
@@ -428,12 +479,15 @@ class SurfaceHoverPicker:
         if self._picker is None or self._on_hover is None:
             return
         x_position, y_position = interactor.GetEventPosition()
+        self._last_qt_position = self._vtk_to_qt_pos(x_position, y_position)
         self._picker.Pick(x_position, y_position, 0.0, self._plotter.renderer)
-        picked_id = (
-            self._picker.GetPointId()
-            if self._pick_points
-            else self._picker.GetCellId()
-        )
+        cell_id = self._picker.GetCellId()
+        if cell_id < 0:
+            picked_id = -1
+        elif self._pick_points:
+            picked_id = self._picker.GetPointId()
+        else:
+            picked_id = cell_id
         self._on_hover(picked_id)
 
 
@@ -464,8 +518,16 @@ class SurfaceViewer:
     def start_surface_hover(self, on_cell_hover: Callable[[int], None]) -> None:
         self._hover_picker.start_surface_hover(on_cell_hover)
 
-    def start_point_hover(self, on_point_hover: Callable[[int], None]) -> None:
-        self._hover_picker.start_point_hover(on_point_hover)
+    def start_point_hover(
+        self,
+        on_point_hover: Callable[[int], None],
+        *,
+        actor_name: str = "boundary-surface",
+    ) -> None:
+        self._hover_picker.start_point_hover(
+            on_point_hover,
+            actor_name=actor_name,
+        )
 
     def stop_hover(self) -> None:
         self._hover_picker.stop()
@@ -573,6 +635,13 @@ class SurfaceViewer:
                 preview=True,
             )
 
+    @property
+    def hover_cursor_position(self) -> QtCore.QPoint | None:
+        return self._hover_picker.last_qt_position
+
+    def clear_hover_cursor(self) -> None:
+        self._hover_picker.clear_cursor_position()
+
     def render_deformed_mesh(
         self,
         mesh: Mesh,
@@ -585,8 +654,24 @@ class SurfaceViewer:
         nodal_bending_moment: np.ndarray | None = None,
         display_field: str = "displacement",
     ) -> pv.UnstructuredGrid:
+        if display_field == "none":
+            grid = deformed_mesh_grid(
+                mesh,
+                np.zeros_like(np.asarray(displacements, dtype=np.float64)),
+                1.0,
+                nodal_von_mises=nodal_von_mises,
+                nodal_shear_force=nodal_shear_force,
+                nodal_bending_moment=nodal_bending_moment,
+            )
+            undeformed_state = replace(
+                state,
+                mesh=mesh,
+                surface=surface_polydata(mesh, state.surface_faces),
+            )
+            self.render_surface(undeformed_state)
+            return grid
         if display_field not in _DISPLAY_FIELDS:
-            valid = ", ".join(repr(key) for key in _DISPLAY_FIELDS)
+            valid = ", ".join(repr(key) for key in (*_DISPLAY_FIELDS, "none"))
             raise ValueError(f"display_field must be one of: {valid}")
         if display_field == "stress" and nodal_von_mises is None:
             raise ValueError("nodal_von_mises is required when display_field is 'stress'")
@@ -755,8 +840,8 @@ class SurfaceViewer:
             num=symbol_count,
             dtype=np.int64,
         )
-        symbol_length = model_size * 0.055
-        clearance = model_size * 0.004
+        symbol_length = model_size * 0.028
+        clearance = model_size * 0.0025
         color = "#22c55e" if dark_mode else "#15803d"
         for symbol_index, triangle_index in enumerate(selected_indices):
             self._plotter.add_mesh(

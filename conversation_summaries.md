@@ -687,6 +687,108 @@ Use the interview process to clarify the GUI updates, implement them on a `gui_u
 - Validation: 124 of 125 tests passed. `test_sidebar_controls_fit_text_including_fixture_edit` failed with a 96 px combo box against a 99 px minimum; the same failure was reproduced on baseline `main`. `git diff --check` passed.
 - Fast-forwarded local `main` to `origin/main` and launched `.\.venv\Scripts\python.exe run_gui.py`; the “FEA Solver | Analysis Workbench” window was confirmed responsive.
 
+### 2026-12-10 — Add Fusion-inspired interactive ViewCube + smaller fixture symbols
+
+**User request**
+
+Use Fusion CAD program as inspiration to add a cube to the coordinate axes that the user can rotate and select faces to align the model view with specific planes or isometric views. Also make the fixture arrows smaller.
+
+**AI response / outcome**
+
+- Created `ViewCubeOverlay` in `fea/view_cube.py`: a persistent Layer 1 overlay combining the X/Y/Z `vtkAxesActor` triad with a 26-region chamfered ViewCube (`6` labeled faces `TOP`/`BOTTOM`/`FRONT`/`BACK`/`RIGHT`/`LEFT`, `12` edges, `8` isometric corners) supporting hover highlights, click-to-align to orthogonal planes/edges/isometric views, drag-to-orbit camera control, real-time camera sync, and dark/light theme colors.
+- Integrated `ViewCubeOverlay` and a **Home (Iso)** button (`_home_view_button`) into `MainWindow` in `fea/gui.py`, reduced fixture anchor symbol size in `fea/gui_viewer.py` (`symbol_length = model_size * 0.028`, `clearance = model_size * 0.0025`), updated `README.md`, and added tests in `tests/test_gui.py` and `tests/test_gui_viewer.py`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 127 tests; `git diff --check` passes.
+
+### 2026-12-10 — Highlight hovered nodes for measure/probe and expand/theme results table
+
+**User request**
+
+When measuring distance or probing a node, highlight the node that the mouse is hovering over. Also make the results table easier to read with more space and match its background color to the theme.
+
+**AI response / outcome**
+
+- Updated `SurfaceHoverPicker` / `SurfaceViewer` in `fea/gui_viewer.py` and `_start_model_picking()` / `_set_hovered_point_node()` / `_stop_hover()` / `_on_measure_pick()` in `fea/gui.py` so node hover highlighting tracks either `"boundary-surface"` or `"deformed-mesh"` during distance measurement and node probing and clears cleanly when finished.
+- Moved `_probe_table` and `_probe_clear_button` out of the narrow sidebar into a full-width, resizable `probeResultsPanel` split below the 3D viewport in `fea/gui.py` (with `ResizeToContents` columns, stretched **Components**, alternating rows, and comfortable row height), and styled `QTableWidget` / `QTableView` / `QHeaderView` + palette syncing in `fea/gui_theme.py` so table backgrounds and headers match every theme.
+- Updated `tests/test_gui.py`, `tests/test_gui_appearance.py`, and `README.md`.
+- Validation: `.venv/bin/python -m unittest discover -s tests -v` passes all 127 tests; `git diff --check` passes.
+
+### 2026-12-10 — Add option to remove drawn distance measurement line
+
+**User request**
+
+When measuring distance, add an option to remove the drawn line.
+
+**AI response / outcome**
+
+- Added a **Remove line** button (`_clear_measurement_button`) beside **Measure distance** in `MainWindow` (`fea/gui.py`), backed by `_clear_measurement()` and `_update_measurement_controls()` so users can remove the drawn `"measurement-line"` and `"measurement-points"` actors (or cancel an in-progress single-point measurement) immediately without disturbing fixtures, loads, or the camera view, and disabled/enabled states stay synced across picks, resets, meshing, and solving.
+- Expanded `test_measurement_uses_selected_length_unit` in `tests/test_gui.py` to cover removing completed measurement lines and cancelling mid-measurement point markers, and documented **Remove line** in `README.md`.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 127 tests; `git diff --check` passes.
+
+### 2026-12-10 — Add live node hover readout, combined displacement/stress probing, and model-only view
+
+**User request**
+
+When probing results, display stress and displacement over the mouse as it hovers over a node. Make sure it is readable yet remains sleek. Probing a point does not require selecting either displacement or stress, assume both are wanted. Add a view option where neither stress nor displacement is shown, just the model with its loads and fixtures.
+
+**AI response / outcome**
+
+- Added `_ProbeHoverCard`, `_InteractorHoverFilter`, and cursor tracking (`_vtk_to_qt_pos`, `SurfaceViewer.hover_cursor_position` / `clear_hover_cursor`) across `fea/gui.py`, `fea/gui_viewer.py`, and `fea/gui_theme.py` so hovering a node during result probing displays a sleek, theme-aware translucent HUD card directly over the cursor showing `NODE <id>`, Von Mises stress (`self._probe_stress_unit`), displacement magnitude, and `(X, Y, Z)` vector components, automatically clamping inside the viewport and hiding when leaving the viewer or ending probing.
+- Simplified the **Probe results** workflow in `fea/gui.py` by removing the `Result:` (`_probe_quantity`) selector so probing a node or element always inspects and records both displacement and stress in `_probe_status` and the **Probed Results** table (`_probe_table`) in a single click.
+- Added `"None (loads & fixtures)"` (`display_field="none"`) to `_result_field` (`fea/gui.py` and `SurfaceViewer.render_deformed_mesh` in `fea/gui_viewer.py`), displaying the undeformed model with only its applied loads and fixtures (disabling `_deformation_scale`, omitting colormaps/scalar bars, and keeping hovering/probing/measurement aligned to the undeformed geometry).
+- Updated `tests/test_gui.py`, `tests/test_gui_viewer.py`, and `README.md`.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 127 tests; `git diff --check` passes.
+
+### 2026-12-10 — Prevent selecting or hovering nodes behind the front surface
+
+**User request**
+
+I should not be able to select nodes behind the surface I am currently looking at.
+
+**AI response / outcome**
+
+- Replaced `vtkPointPicker` with front-surface ray-intersecting `vtkCellPicker` (`SetTolerance(0.005)`) for node hovering in `SurfaceHoverPicker.start_point_hover()` (`fea/gui_viewer.py`), returning `-1` whenever `GetCellId() < 0` so neither background pixels nor occluded back/interior vertices trigger hover highlights or probe hover readouts.
+- Unified click picking in `MainWindow` (`fea/gui.py` `_enable_front_surface_picking()`, `_resolve_picked_node_id()`, `_start_model_picking()`, `_toggle_picking()`, `_on_pick()`, `_on_measure_pick()`, and `_on_probe_pick()`) to use PyVista `picker="cell"` with `use_picker=True` and `tolerance=0.005` restricted to the visible model actor (`boundary-surface` or `deformed-mesh`), snapping strictly to vertices on the intersected front face.
+- Updated and added front-surface occlusion tests in `tests/test_gui.py` and `tests/test_gui_viewer.py`.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 128 tests; `git diff --check` passes.
+
+### 2026-12-10 — Fix post-solve scale jump when switching to None (loads & fixtures) view
+
+**User request**
+
+Switching to None view after running solver is bugged out.
+
+**AI response / outcome**
+
+- Root cause: `SurfaceViewer.render_deformed_mesh(..., display_field="none")` passed `state` directly to `self.render_surface(state)`, which used `self._mesh` / `self._surface` in STL source units (e.g. `mm`, `1000x` larger) while the post-solve camera and overlays were framed around `output.mesh` in meters.
+- Updated `SurfaceViewer.render_deformed_mesh()` in `fea/gui_viewer.py` to build an `undeformed_state` via `dataclasses.replace(state, mesh=mesh, surface=surface_polydata(mesh, state.surface_faces))` when `display_field == "none"`, keeping geometry, fixture/load visuals, camera framing, and probe/measure overlays consistently in the solved meter coordinate space without mutating the source-unit preview surface.
+- Added scaled-unit (`mm` source vs meter `output.mesh`) regression assertions in `tests/test_gui.py` and `tests/test_gui_viewer.py`.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 128 tests; `git diff --check` passes.
+
+### 2026-12-10 — Ensure surface click selection always matches the hovered highlighted surface
+
+**User request**
+
+Sometimes the highlighted surface is not the surface that is selected.
+
+**AI response / outcome**
+
+- Root cause: Surface click picking previously used PyVista's `0.025` default tolerance (compared to `0.005` during hover) and discarded `picker.GetCellId()` in favor of `nearest_surface_cell_id(self._surface, picked)` (`find_closest_cell`), which could pick a different adjacent or edge-sharing surface region than the hovered ray intersection.
+- Added `_resolve_picked_surface_cell_id()` in `fea/gui.py` and wired it into `_on_pick()` alongside `_enable_front_surface_picking(tolerance=0.005, use_picker=True)` so click selection uses the exact `picker.GetCellId()` from `vtkCellPicker` matching the hover highlight.
+- Added regression verification in `tests/test_gui.py` (`test_surface_and_point_picking_restrict_picker_to_boundary_surface`).
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 128 tests; `git diff --check` passes.
+
+### 2026-12-10 — Highlight corresponding node when selecting a probed result row
+
+**User request**
+
+When a probe result is selected in the table, highlight the corresponding node.
+
+**AI response / outcome**
+
+- Updated `_probe_table`, `_on_probe_pick()`, and `_connect_signals()` in `fea/gui.py` to store each entry's `(entity, entity_id)` metadata (`UserRole`), enforce single-row selection, and added `_on_probe_table_selection_changed()` so clicking or navigating rows in **Probed Results** immediately moves the `"probe-selection-marker"` highlight to the corresponding node (or element centroid) on the 3D viewport.
+- Expanded `test_node_and_element_probes_accumulate_unit_aware_results` in `tests/test_gui.py` to verify selecting table rows moves the 3D marker to the exact displayed node/element coordinates.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 128 tests; `git diff --check` passes.
+
 ### YYYY-MM-DD — Short topic
 
 **User request**

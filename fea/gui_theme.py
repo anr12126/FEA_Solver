@@ -517,7 +517,16 @@ def get_theme_palette(theme_id: str) -> ThemePalette:
     return palette
 
 
+def _hex_rgba(hex_color: str, alpha: int) -> str:
+    value = hex_color.lstrip("#")
+    if len(value) != 6:
+        return hex_color
+    red, green, blue = (int(value[i : i + 2], 16) for i in (0, 2, 4))
+    return f"rgba({red}, {green}, {blue}, {alpha})"
+
+
 def _build_stylesheet(p: ThemePalette) -> str:
+    hover_card_bg = _hex_rgba(p.viewer_panel_bg, 236)
     return f"""
 QMainWindow, QWidget#workspace {{
     background: {p.workspace_bg};
@@ -791,13 +800,100 @@ QScrollBar:vertical {{
     margin: 2px;
     width: 8px;
 }}
-QScrollBar::handle:vertical {{
+QScrollBar:horizontal {{
+    background: {p.scrollbar_bg};
+    margin: 2px;
+    height: 8px;
+}}
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {{
     background: {p.scrollbar_handle};
     border-radius: 4px;
     min-height: 24px;
+    min-width: 24px;
 }}
-QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {{
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {{
     height: 0;
+    width: 0;
+}}
+QFrame#probeResultsPanel {{
+    background: qlineargradient(x1:0, y1:0, x2:1, y2:1,
+                                stop:0 {p.card_grad_top}, stop:1 {p.card_grad_bottom});
+    border: 1px solid {p.panel_border};
+    border-radius: 14px;
+}}
+QSplitter::handle:vertical {{
+    background: {p.panel_border};
+    border-radius: 2px;
+    height: 4px;
+    margin: 2px 36px;
+}}
+QSplitter::handle:vertical:hover {{
+    background: {p.primary_grad_top};
+}}
+QTableWidget, QTableView {{
+    background-color: {p.input_bg};
+    alternate-background-color: {p.list_alt_bg};
+    border: 1px solid {p.input_border};
+    border-radius: 8px;
+    color: {p.input_text};
+    gridline-color: {p.input_border};
+    selection-background-color: {p.popup_selected_bg};
+    selection-color: {p.popup_selected_text};
+}}
+QTableWidget::item, QTableView::item {{
+    color: {p.input_text};
+    padding: 4px 8px;
+}}
+QTableWidget::item:selected, QTableView::item:selected {{
+    background-color: {p.popup_selected_bg};
+    color: {p.popup_selected_text};
+}}
+QHeaderView::section {{
+    background-color: {p.card_grad_bottom};
+    border: none;
+    border-right: 1px solid {p.input_border};
+    border-bottom: 1px solid {p.input_border};
+    color: {p.group_title_text};
+    font-weight: 700;
+    padding: 6px 10px;
+}}
+QTableCornerButton::section {{
+    background-color: {p.card_grad_bottom};
+    border: none;
+    border-bottom: 1px solid {p.input_border};
+}}
+QFrame#probeHoverCard {{
+    background-color: {hover_card_bg};
+    border: 1px solid {p.input_focus_border};
+    border-radius: 9px;
+}}
+QFrame#probeHoverCard QLabel {{
+    background: transparent;
+}}
+QLabel#probeHoverHeader {{
+    color: {p.eyebrow_text};
+    font-size: 8pt;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+}}
+QFrame#probeHoverDivider {{
+    background-color: {p.input_border};
+    border: none;
+}}
+QLabel#probeHoverKey {{
+    color: {p.label_text};
+    font-size: 8.5pt;
+    font-weight: 600;
+}}
+QLabel#probeHoverValue {{
+    color: {p.title_text};
+    font-size: 9.5pt;
+    font-weight: 700;
+}}
+QLabel#probeHoverSubKey, QLabel#probeHoverSubValue {{
+    color: {p.subtitle_text};
+    font-size: 8pt;
 }}
 QLabel#statusMessage {{
     color: {p.status_text};
@@ -811,44 +907,95 @@ QLabel#statusKey {{
 """
 
 
+def _apply_item_view_palette(
+    target: QtWidgets.QWidget,
+    *,
+    background: QtGui.QColor,
+    alternate_bg: QtGui.QColor,
+    text: QtGui.QColor,
+    disabled_text: QtGui.QColor,
+    highlight: QtGui.QColor,
+    highlighted_text: QtGui.QColor,
+    window_bg: QtGui.QColor | None = None,
+) -> None:
+    palette = target.palette()
+    effective_window = window_bg if window_bg is not None else background
+    for role, color in (
+        (QtGui.QPalette.ColorRole.Base, background),
+        (QtGui.QPalette.ColorRole.AlternateBase, alternate_bg),
+        (QtGui.QPalette.ColorRole.Window, effective_window),
+        (QtGui.QPalette.ColorRole.Button, effective_window),
+        (QtGui.QPalette.ColorRole.Text, text),
+        (QtGui.QPalette.ColorRole.WindowText, text),
+        (QtGui.QPalette.ColorRole.ButtonText, text),
+        (QtGui.QPalette.ColorRole.Highlight, highlight),
+        (QtGui.QPalette.ColorRole.HighlightedText, highlighted_text),
+    ):
+        palette.setColor(role, color)
+    for role in (
+        QtGui.QPalette.ColorRole.Text,
+        QtGui.QPalette.ColorRole.WindowText,
+        QtGui.QPalette.ColorRole.ButtonText,
+    ):
+        palette.setColor(
+            QtGui.QPalette.ColorGroup.Disabled,
+            role,
+            disabled_text,
+        )
+    target.setPalette(palette)
+
+
 def _sync_combo_box_palettes(
     window: QtWidgets.QMainWindow,
     *,
     palette_tokens: ThemePalette,
 ) -> None:
     background = QtGui.QColor(palette_tokens.input_bg)
+    alternate_bg = QtGui.QColor(palette_tokens.list_alt_bg)
+    header_bg = QtGui.QColor(palette_tokens.card_grad_bottom)
     text = QtGui.QColor(palette_tokens.input_text)
+    header_text = QtGui.QColor(palette_tokens.group_title_text)
     disabled_text = QtGui.QColor(palette_tokens.input_disabled_text)
     highlight = QtGui.QColor(palette_tokens.popup_selected_bg)
     highlighted_text = QtGui.QColor(palette_tokens.popup_selected_text)
 
     for combo in window.findChildren(QtWidgets.QComboBox):
         for target in (combo, combo.view(), combo.view().parentWidget()):
-            if target is None:
-                continue
-            palette = target.palette()
-            for role, color in (
-                (QtGui.QPalette.ColorRole.Base, background),
-                (QtGui.QPalette.ColorRole.Window, background),
-                (QtGui.QPalette.ColorRole.Button, background),
-                (QtGui.QPalette.ColorRole.Text, text),
-                (QtGui.QPalette.ColorRole.WindowText, text),
-                (QtGui.QPalette.ColorRole.ButtonText, text),
-                (QtGui.QPalette.ColorRole.Highlight, highlight),
-                (QtGui.QPalette.ColorRole.HighlightedText, highlighted_text),
-            ):
-                palette.setColor(role, color)
-            for role in (
-                QtGui.QPalette.ColorRole.Text,
-                QtGui.QPalette.ColorRole.WindowText,
-                QtGui.QPalette.ColorRole.ButtonText,
-            ):
-                palette.setColor(
-                    QtGui.QPalette.ColorGroup.Disabled,
-                    role,
-                    disabled_text,
+            if target is not None:
+                _apply_item_view_palette(
+                    target,
+                    background=background,
+                    alternate_bg=alternate_bg,
+                    text=text,
+                    disabled_text=disabled_text,
+                    highlight=highlight,
+                    highlighted_text=highlighted_text,
                 )
-            target.setPalette(palette)
+
+    for table in window.findChildren(QtWidgets.QTableView):
+        for target in (table, table.viewport()):
+            if target is not None:
+                _apply_item_view_palette(
+                    target,
+                    background=background,
+                    alternate_bg=alternate_bg,
+                    text=text,
+                    disabled_text=disabled_text,
+                    highlight=highlight,
+                    highlighted_text=highlighted_text,
+                )
+        for header in (table.horizontalHeader(), table.verticalHeader()):
+            if header is not None:
+                _apply_item_view_palette(
+                    header,
+                    background=header_bg,
+                    alternate_bg=alternate_bg,
+                    text=header_text,
+                    disabled_text=disabled_text,
+                    highlight=highlight,
+                    highlighted_text=highlighted_text,
+                    window_bg=header_bg,
+                )
 
 
 def apply_professional_theme(
