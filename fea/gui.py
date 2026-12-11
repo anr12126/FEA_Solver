@@ -566,10 +566,16 @@ class MainWindow(QtWidgets.QMainWindow):
         self._deformation_scale.setValue(1.0)
         self._deformation_scale.setEnabled(False)
         deformation_layout.addRow("Display exaggeration:", self._deformation_scale)
-        self._save_results_button = QtWidgets.QPushButton("Save results...")
+        self._save_results_button = QtWidgets.QPushButton("Save raw data...")
         self._save_results_button.setObjectName("saveResultsButton")
         self._save_results_button.setEnabled(False)
-        deformation_layout.addRow(self._save_results_button)
+        self._save_png_button = QtWidgets.QPushButton("Save PNG...")
+        self._save_png_button.setObjectName("savePngButton")
+        self._save_png_button.setEnabled(False)
+        save_buttons_row = QtWidgets.QHBoxLayout()
+        save_buttons_row.addWidget(self._save_results_button, stretch=1)
+        save_buttons_row.addWidget(self._save_png_button, stretch=1)
+        deformation_layout.addRow(save_buttons_row)
         controls_layout.addWidget(deformation_group)
         controls_layout.addWidget(probe_group)
 
@@ -759,6 +765,7 @@ class MainWindow(QtWidgets.QMainWindow):
             lambda _item: self._edit_selected_point_force()
         )
         self._save_results_button.clicked.connect(self._save_results)
+        self._save_png_button.clicked.connect(self._save_viewport_png)
         self._pressure_direction.currentIndexChanged.connect(
             self._on_pressure_direction_changed
         )
@@ -1152,6 +1159,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._displayed_result_grid = None
         self._update_result_controls()
         self._save_results_button.setEnabled(False)
+        self._save_png_button.setEnabled(False)
         self._probe_button.setEnabled(False)
         self._clear_probe_table()
         return had_output
@@ -2384,6 +2392,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._result_field,
             self._deformation_scale,
             self._save_results_button,
+            self._save_png_button,
         )
         for control in controls:
             control.setEnabled(not busy)
@@ -2402,6 +2411,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._save_results_button.setEnabled(
                 self._analysis_output is not None and self._save_worker is None
             )
+            self._save_png_button.setEnabled(self._analysis_output is not None)
             self._update_material_controls(self._material.currentText())
 
     @QtCore.Slot()
@@ -2763,6 +2773,51 @@ class MainWindow(QtWidgets.QMainWindow):
         )
         self._status.setText(f"Could not save results: {message}")
 
+    def _capture_viewport_png(self, destination: Path) -> None:
+        try:
+            self.plotter.render()
+            self.plotter.screenshot(str(destination))
+            return
+        except Exception as screenshot_exc:
+            interactor = getattr(self.plotter, "interactor", None)
+            if interactor is not None:
+                pixmap = interactor.grab()
+                if not pixmap.isNull() and pixmap.save(str(destination), "PNG"):
+                    return
+            raise ValueError(
+                f"failed to capture viewport PNG: {screenshot_exc}"
+            ) from screenshot_exc
+
+    @QtCore.Slot()
+    def _save_viewport_png(self) -> None:
+        if self._analysis_output is None:
+            self._status.setText("Run an analysis before saving the viewport image.")
+            return
+        stl_path = Path(self._stl_path.text()).expanduser()
+        default_output = stl_path.with_name(f"{stl_path.stem}_viewport.png")
+        selected_path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self,
+            "Save viewport PNG",
+            str(default_output),
+            "PNG image (*.png)",
+        )
+        if not selected_path:
+            return
+        destination = Path(selected_path).expanduser()
+        if not destination.suffix:
+            destination = destination.with_suffix(".png")
+        elif destination.suffix.lower() != ".png":
+            self._status.setText("Choose an output path ending in .png.")
+            return
+
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            self._capture_viewport_png(destination)
+        except Exception as exc:
+            self._status.setText(f"Could not save viewport PNG: {exc}")
+            return
+        self._status.setText(f"Viewport PNG saved to {destination}.")
+
     @QtCore.Slot()
     def _run_analysis(self) -> None:
         if self._mesh is None:
@@ -2861,13 +2916,13 @@ class MainWindow(QtWidgets.QMainWindow):
                 f"Analysis complete (max displacement {max_displacement:.3g} m, "
                 f"max Von Mises {max_von_mises_mpa:.3g} MPa; large deflection for "
                 f"linear elasticity, display scaled to {applied_scale:g}x). "
-                "Click Save results... to export it."
+                "Click Save raw data... or Save PNG... to export."
             )
         else:
             self._status.setText(
                 f"Analysis complete (max displacement {max_displacement:.3g} m, "
                 f"max Von Mises {max_von_mises_mpa:.3g} MPa). "
-                "Click Save results... to export it."
+                "Click Save raw data... or Save PNG... to export."
             )
 
     @QtCore.Slot(str)
@@ -2883,6 +2938,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._deformation_scale.setEnabled(
             not busy and has_output and display_field != "none"
         )
+        self._save_png_button.setEnabled(not busy and has_output)
 
     @QtCore.Slot(int)
     def _on_result_field_changed(self, _index: int) -> None:

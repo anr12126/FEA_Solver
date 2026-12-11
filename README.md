@@ -43,7 +43,7 @@ Press **Ctrl+C** in the launching terminal to exit.
    - Switch **Color field** between **Displacement (m)**, **Von Mises stress (MPa)**, **Shear force (N)**, **Bending moment (N*m)**, and **None (loads & fixtures)** (shows the undeformed model with only its applied loads and fixtures).
    - Adjust **Display exaggeration** (auto-scaled to 10% of model size, including values below `1x` for large deflections; disabled in **None (loads & fixtures)** view).
    - Choose **Node** or **Element** and stress unit (`MPa`, `kPa`, `Pa`, `psi`), then click **Probe results** to inspect both displacement and stress together. Hovering over nodes highlights the target node and displays a floating readout card with Von Mises stress and displacement (`Magnitude` and `X, Y, Z`) directly over the cursor; clicking records both displacement and stress in the full-width, theme-matched **Probed Results** table below the 3D viewport, which can be resized via the splitter or cleared.
-   - Click **Save results...** to write a self-contained `.npz` archive (nothing is written until you export).
+   - Click **Save raw data...** to write a self-contained `.npz` archive or **Save PNG...** to export the current 3D viewport as a PNG image (nothing is written until you export).
 
 ## Command-Line Usage
 
@@ -118,7 +118,7 @@ Boundary-condition files contain optional `forces` and `displacements` arrays re
 
 ## Output Archive Format (`.npz`)
 
-Archives written by `run_cli.py` and GUI **Save results...** contain:
+Archives written by `run_cli.py` and GUI **Save raw data...** contain:
 
 | Key | Shape | Units / Meaning |
 | --- | --- | --- |

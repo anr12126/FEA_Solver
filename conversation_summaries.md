@@ -789,6 +789,19 @@ When a probe result is selected in the table, highlight the corresponding node.
 - Expanded `test_node_and_element_probes_accumulate_unit_aware_results` in `tests/test_gui.py` to verify selecting table rows moves the 3D marker to the exact displayed node/element coordinates.
 - Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 128 tests; `git diff --check` passes.
 
+### 2026-12-10 — Split Results export into Save raw data and Save PNG buttons
+
+**User request**
+
+Under results, have one button save the raw data and another save the viewport as a png. Then merge with main again.
+
+**AI response / outcome**
+
+- Updated the **Results** group in `fea/gui.py` to display **Save raw data...** (`_save_results_button`, `.npz` archive export) side-by-side with **Save PNG...** (`_save_png_button`), enabled together when analysis results are present.
+- Added `_save_viewport_png()` and `_capture_viewport_png()` in `fea/gui.py` to prompt for a `.png` path (auto-appending `.png` and rejecting non-`.png` extensions) and export the 3D viewport via `plotter.screenshot()` with an `interactor.grab()` fallback for headless/offscreen Qt contexts.
+- Added `test_save_png_button_exports_viewport_png_and_validates_extension` in `tests/test_gui.py`, updated `README.md`, and verified all tests pass before committing and pushing to `origin/main`.
+- Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 129 tests; `git diff --check` passes.
+
 ### YYYY-MM-DD — Short topic
 
 **User request**

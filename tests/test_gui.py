@@ -717,8 +717,48 @@ class GuiInteractionTests(unittest.TestCase):
 
             window._on_results_saved(str(selected_path.with_suffix(".npz")))
 
+            self.assertEqual("Save raw data...", window._save_results_button.text())
+            self.assertEqual("Save PNG...", window._save_png_button.text())
             self.assertTrue(window._save_results_button.isEnabled())
             self.assertIn("Results saved", window._status.text())
+        finally:
+            window.close()
+
+    def test_save_png_button_exports_viewport_png_and_validates_extension(self) -> None:
+        window = MainWindow()
+        try:
+            window.show()
+            self.application.processEvents()
+            self.assertFalse(window._save_png_button.isEnabled())
+
+            window._analysis_output = object()
+            window._update_result_controls()
+            self.assertTrue(window._save_png_button.isEnabled())
+
+            with tempfile.TemporaryDirectory() as tmpdir:
+                target_without_ext = Path(tmpdir) / "viewport_capture"
+                with patch(
+                    "fea.gui.QtWidgets.QFileDialog.getSaveFileName",
+                    return_value=(str(target_without_ext), "PNG image (*.png)"),
+                ):
+                    window._save_png_button.click()
+
+                expected_png = target_without_ext.with_suffix(".png")
+                self.assertTrue(expected_png.is_file())
+                self.assertTrue(expected_png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+                self.assertIn("Viewport PNG saved", window._status.text())
+
+                bad_path = Path(tmpdir) / "viewport_capture.jpg"
+                with patch(
+                    "fea.gui.QtWidgets.QFileDialog.getSaveFileName",
+                    return_value=(str(bad_path), ""),
+                ):
+                    window._save_png_button.click()
+                self.assertFalse(bad_path.exists())
+                self.assertIn(".png", window._status.text())
+
+            window._discard_analysis_output()
+            self.assertFalse(window._save_png_button.isEnabled())
         finally:
             window.close()
 
