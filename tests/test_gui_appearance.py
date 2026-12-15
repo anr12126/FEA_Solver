@@ -220,6 +220,16 @@ class GuiAppearanceTests(unittest.TestCase):
                     self.assertLess(highlighted_text.lightness(), 145)
                     self.assertGreater(disabled_text.lightness(), text.lightness())
 
+                table_palette = window._probe_table.viewport().palette()
+                self.assertEqual(
+                    background.name(),
+                    table_palette.color(QtGui.QPalette.ColorRole.Base).name(),
+                )
+                self.assertEqual(
+                    text.name(),
+                    table_palette.color(QtGui.QPalette.ColorRole.Text).name(),
+                )
+
                 dropdown_image = window._unit.grab().toImage()
                 arrow_region_colors = {
                     dropdown_image.pixelColor(x, y).name()
