@@ -10,10 +10,12 @@ from unittest.mock import Mock, patch
 import numpy as np
 from PySide6 import QtCore, QtGui, QtWidgets
 
+from fea.boundary_conditions import BoundaryConditions, DisplacementConstraint, PointLoad
 from fea.gui import MainWindow, main
 from fea.gui_viewer import _pressure_arrow, surface_polydata
+from fea.materials import get_material
 from fea.meshing import Mesh
-from fea.runner import AnalysisOutput
+from fea.runner import AnalysisOutput, analyze_transient_mesh
 from fea.solver import SolverResult
 from fea.surface_selection import (
     SurfaceRegionSelector,
@@ -499,6 +501,113 @@ class GuiInteractionTests(unittest.TestCase):
             worker_type.assert_called_once()
             start_worker.assert_called_once_with(worker)
             self.assertFalse(window._save_results_button.isEnabled())
+        finally:
+            window.close()
+
+    def test_transient_custom_material_requires_and_passes_density(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        window._mesh = mesh
+        window._mesh_source_path = Path(window._stl_path.text()).expanduser()
+        window._mesh_source_unit = window._unit.currentText()
+        window._mesh_source_size = window._mesh_size.value()
+        window._fixed_entries = [
+            SimpleNamespace(support=SimpleNamespace(region=object()))
+        ]
+        window._point_force_entries = [
+            SimpleNamespace(node_id=3, components=(1.0, 0.0, 0.0), unit="N")
+        ]
+        window._material.setCurrentText("custom")
+        window._analysis_method.setCurrentIndex(1)
+        try:
+            self.assertFalse(window._density.isHidden())
+            with (
+                patch("fea.gui.build_boundary_conditions", return_value=object()),
+                patch("fea.gui._AnalysisWorker") as worker_type,
+                patch.object(window._thread_pool, "start") as start_worker,
+            ):
+                window._run_analysis()
+
+            worker_type.assert_not_called()
+            start_worker.assert_not_called()
+            self.assertIn("density", window._status.text())
+
+            window._density.setValue(2700.0)
+            worker = Mock()
+            with (
+                patch("fea.gui.build_boundary_conditions", return_value=object()),
+                patch("fea.gui._AnalysisWorker", return_value=worker) as worker_type,
+                patch.object(window._thread_pool, "start") as start_worker,
+            ):
+                window._run_analysis()
+
+            self.assertEqual(
+                2700.0,
+                worker_type.call_args.args[2].density,
+            )
+            self.assertEqual("transient", worker_type.call_args.kwargs["analysis_method"])
+            start_worker.assert_called_once_with(worker)
+        finally:
+            window.close()
+
+    def test_transient_analysis_can_be_played_and_scrubbed_in_gui(self) -> None:
+        window = MainWindow()
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        faces = boundary_faces(mesh)
+        window._mesh = mesh
+        window._surface_faces = faces
+        window._surface = surface_polydata(mesh, faces)
+        conditions = BoundaryConditions(
+            forces=(PointLoad((3,), (10.0, 0.0, 0.0)),),
+            displacements=(
+                DisplacementConstraint((0, 1, 2), (0.0, 0.0, 0.0)),
+            ),
+        )
+        analysis = analyze_transient_mesh(
+            mesh,
+            "m",
+            get_material("steel"),
+            conditions,
+        )
+        try:
+            window._on_analysis_ready(analysis)
+
+            self.assertTrue(window._animation_button.isEnabled())
+            self.assertTrue(window._animation_slider.isEnabled())
+            self.assertFalse(window._result_field.isEnabled())
+            self.assertFalse(window._probe_button.isEnabled())
+            self.assertTrue(window._animation_timer.isActive())
+            self.assertIn("static result", window._status.text())
+            self.assertEqual(
+                len(analysis.transient.times) - 1,
+                window._animation_slider.maximum(),
+            )
+
+            window._animation_button.click()
+            self.assertFalse(window._animation_timer.isActive())
+            window._animation_slider.setValue(window._animation_slider.maximum())
+            dataset = window.plotter.actors["deformed-mesh"].mapper.dataset
+            self.assertGreater(
+                float(np.linalg.norm(dataset.points - np.asarray(mesh.nodes))),
+                0.0,
+            )
+            self.assertIn(" / ", window._animation_time.text())
         finally:
             window.close()
 

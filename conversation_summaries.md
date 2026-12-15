@@ -687,12 +687,30 @@ Use the interview process to clarify the GUI updates, implement them on a `gui_u
 - Validation: 124 of 125 tests passed. `test_sidebar_controls_fit_text_including_fixture_edit` failed with a 96 px combo box against a 99 px minimum; the same failure was reproduced on baseline `main`. `git diff --check` passed.
 - Fast-forwarded local `main` to `origin/main` and launched `.\.venv\Scripts\python.exe run_gui.py`; the “FEA Solver | Analysis Workbench” window was confirmed responsive.
 
-### YYYY-MM-DD — Short topic
+### 2026-12-14 — Add transient time-stepping FEA analysis
 
 **User request**
 
-What the engineer asked their AI to do.
+Add a toggleable time-stepping method to the STL FEA GUI, animate the gradual
+displacement response, and do the work on a `time-stepping` branch after
+clarifying intent through an interview.
 
 **AI response / outcome**
 
-What the AI did or answered, including relevant files/tasks and validation results.
+- Confirmed the desired first version: linear transient dynamics using a
+  suddenly applied, held load and damped response; nonlinear materials,
+  physical contact, and alternate load histories are out of scope.
+- Created the `time-stepping` branch and implemented the Newmark
+  average-acceleration solver, lumped tetrahedral mass, transient runner/archive
+  output, worker dispatch, and incremental mesh viewer updates.
+- Added GUI selection between static and time-stepping analysis, custom-material
+  density input, playback and scrubbing, and a visible settled-vs-static
+  displacement comparison. Documented the assumptions and archive fields in
+  `README.md`.
+- Set the default resolution to 120 steps per first-mode period after a sample
+  beam comparison showed 1.51% settled displacement error, within the GUI's 2%
+  match threshold.
+- Targeted transient GUI tests pass. The full standard-library suite runs 134
+  tests: 133 pass and the existing sidebar-sizing test fails because a 96 px
+  combo box is smaller than its 99 px size hint. The same failure was reproduced
+  on unmodified `main`.

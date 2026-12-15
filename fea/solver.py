@@ -536,7 +536,7 @@ def solve_linear_transient(
     prescribed_displacements: np.ndarray,
     *,
     damping_ratio: float = 0.7,
-    steps_per_period: int = 40,
+    steps_per_period: int = 120,
     settling_exponents: float = 5.0,
 ) -> TransientSolverResult:
     """Solve a damped step-load response with Newmark average-acceleration integration."""
