@@ -12,7 +12,12 @@ from PySide6 import QtCore
 from .boundary_conditions import BoundaryConditions
 from .materials import LinearElasticMaterial
 from .meshing import Mesh, _generate_mesh_in_process
-from .runner import AnalysisOutput, analyze_mesh, save_analysis_output
+from .runner import (
+    AnalysisOutput,
+    analyze_mesh,
+    analyze_transient_mesh,
+    save_analysis_output,
+)
 
 
 class _MeshWorkerSignals(QtCore.QObject):
@@ -109,6 +114,7 @@ class _AnalysisWorker(QtCore.QRunnable):
         material: LinearElasticMaterial,
         boundary_conditions: BoundaryConditions,
         mesh_size: float,
+        analysis_method: str = "static",
     ) -> None:
         super().__init__()
         self.mesh = mesh
@@ -116,12 +122,19 @@ class _AnalysisWorker(QtCore.QRunnable):
         self.material = material
         self.boundary_conditions = boundary_conditions
         self.mesh_size = mesh_size
+        self.analysis_method = analysis_method
         self.signals = _AnalysisWorkerSignals()
 
     @QtCore.Slot()
     def run(self) -> None:
         try:
-            result = analyze_mesh(
+            analyze = {
+                "static": analyze_mesh,
+                "transient": analyze_transient_mesh,
+            }.get(self.analysis_method)
+            if analyze is None:
+                raise ValueError(f"Unknown analysis method: {self.analysis_method}")
+            result = analyze(
                 self.mesh,
                 self.source_unit,
                 self.material,
