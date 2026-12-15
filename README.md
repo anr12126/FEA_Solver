@@ -1,6 +1,6 @@
 # FEA Solver
 
-3D linear-elastic finite element analysis (FEA) for STL geometry in Python, with an interactive desktop workbench and command-line tools.
+This project turns STL geometry into tetrahedral meshes, applies linear-elastic material properties and loads, solves the model, and provides visualization and result export. Use the desktop GUI for interactive model setup and inspection, or the command-line tools for meshing, static analysis, and plotting.
 
 ## Features
 
@@ -10,12 +10,41 @@
 - **Transient response**: The GUI can optionally solve a suddenly applied, held load over time, animate and scrub the computed displacement frames, and report how closely the settled displacement matches the static solution.
 - **CLI pipeline**: Standalone commands for meshing ([`mesh_cli.py`](mesh_cli.py)), solving ([`run_cli.py`](run_cli.py)), and rendering static 3D plots ([`plot_results.py`](plot_results.py)).
 
+## Analysis Methods
+
+Both methods use the same linear-elastic tetrahedral model, material properties, and boundary conditions. The GUI offers both methods; the current command-line analysis tool runs the linear-static method.
+
+### Linear static
+
+The default method uses the element linear-elastic constitutive relation to assemble the global stiffness matrix, then solves `K u = f` once for the applied loads and fixed displacements. It assumes small deformations and returns one equilibrium displacement field with element strain/stress, nodal stress, and reaction forces. It does not model inertia or the time history of the load.
+
+### Time-stepping transient
+
+The GUI's optional time-stepping method solves the global dynamic equilibrium, `M a + C v + K u = f(t)`, at successive time steps. All elements contribute to the global system at each step; the solver does not advance isolated elements one at a time. It starts from rest and applies the configured force and pressure loads as a step load that is then held constant. The solver uses lumped tetrahedral mass computed from material density, Newmark average-acceleration integration, and mass-proportional damping. Its exploratory defaults are a damping ratio of 0.7 at the estimated first natural frequency, 120 steps per first-mode period, and a duration of five decay exponents.
+
+The GUI can play or scrub the resulting displacement history and reports the final-frame relative displacement difference from the static solution over free degrees of freedom; errors up to 2% are reported as matching. Transient visualization and archives provide displacement history, not time-varying stress, shear, or bending results; those fields and probing are disabled for transient results. Built-in steel and aluminum materials include density; a custom material needs a positive density. Nonlinear constitutive behavior, physical contact, and user-defined load histories are not supported.
+
 ## Installation
 
-Create/activate a Python virtual environment and install dependencies from [`requirements.txt`](requirements.txt):
+Use Python 3.12 (the version used for project validation) and install dependencies from [`requirements.txt`](requirements.txt). Run these commands from the repository root. No environment activation is required.
+
+### Windows (PowerShell)
+
+Install Python 3.12 with the Python Launcher, then run:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+### macOS (Terminal)
+
+Install Python 3.12 (for example, from python.org or Homebrew), then run:
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
+./.venv/bin/python -m pip install --upgrade pip
 ./.venv/bin/python -m pip install -r requirements.txt
 ```
 
@@ -24,6 +53,14 @@ Core dependencies: `gmsh`, `numpy`, `scipy`, `matplotlib`, `pyvista`, `pyvistaqt
 ## Desktop GUI
 
 Launch the workbench from the repository root:
+
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe run_gui.py
+```
+
+**macOS (Terminal)**
 
 ```bash
 ./.venv/bin/python run_gui.py
@@ -53,6 +90,14 @@ Press **Ctrl+C** in the launching terminal to exit.
 
 [`run_cli.py`](run_cli.py) meshes an STL, normalizes coordinates to meters, applies material and boundary-condition JSON inputs, solves, and writes an `.npz` archive:
 
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe run_cli.py Simple_Beam.STL --unit mm --mesh-size 100 --material steel --boundary-conditions examples\simple_beam_smoke_boundary_conditions.json --output outputs\Simple_Beam_smoke_results.npz
+```
+
+**macOS (Terminal)**
+
 ```bash
 ./.venv/bin/python run_cli.py Simple_Beam.STL \
   --unit mm \
@@ -76,6 +121,14 @@ Optional flags: `--mesh-size FLOAT`, `-o / --output PATH` (defaults to `<STL ste
 
 To inspect zero-based mesh node IDs before authoring a boundary-condition JSON file, generate the mesh JSON with the same STL and `--mesh-size` you will pass to `run_cli.py`:
 
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe mesh_cli.py Simple_Beam.STL --mesh-size 100
+```
+
+**macOS (Terminal)**
+
 ```bash
 ./.venv/bin/python mesh_cli.py Simple_Beam.STL --mesh-size 100
 ```
@@ -85,6 +138,14 @@ This writes `Simple_Beam_mesh.json` (override with `-o / --output`). See [`MESH_
 ### 3. Plot Saved Results
 
 Generate PNG color plots (`<stem>_stress.png` and `<stem>_deformation.png`) directly from a saved `.npz` archive without re-running the solver:
+
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe plot_results.py outputs\Simple_Beam_smoke_results.npz --output-directory outputs\plots
+```
+
+**macOS (Terminal)**
 
 ```bash
 ./.venv/bin/python plot_results.py outputs/Simple_Beam_smoke_results.npz \
@@ -184,7 +245,15 @@ Further specifications: [`MESH_FORMAT.md`](MESH_FORMAT.md) and [`docs/specs/engi
 
 ## Testing
 
-Run the standard-library `unittest` suite (covering static and transient solver behavior, static-result comparison, meshing, boundary conditions, units, runner, CLI, plotting, surface selection, and GUI interactions/appearance):
+Run the standard-library `unittest` suite (covering static and transient solver behavior, static-result comparison, meshing, boundary conditions, units, runner, CLI, plotting, surface selection, and GUI interactions/appearance).
+
+**Windows (PowerShell)**
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+**macOS (Terminal)**
 
 ```bash
 ./.venv/bin/python -m unittest discover -s tests -v
