@@ -78,6 +78,28 @@ class GuiViewerTests(unittest.TestCase):
         self.assertTrue(np.allclose(grid.points[1], (1.02, 0.0, 0.0)))
         self.assertEqual(0.01, grid.point_data["displacement_magnitude_m"][1])
 
+    def test_update_deformed_mesh_changes_geometry_and_displacement_field(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        grid = deformed_mesh_grid(mesh, np.zeros((4, 3)), 1.0)
+        plotter = Mock()
+        viewer = SurfaceViewer(plotter)
+        displacements = np.zeros((4, 3))
+        displacements[1, 0] = 0.25
+
+        viewer.update_deformed_mesh(grid, mesh, displacements, 2.0)
+
+        self.assertTrue(np.allclose(grid.points[1], (1.5, 0.0, 0.0)))
+        self.assertEqual(0.25, grid.point_data["displacement_magnitude_m"][1])
+        plotter.render.assert_called_once_with()
+
     def test_deformed_mesh_grid_stores_von_mises_stress_when_provided(self) -> None:
         mesh = Mesh(
             nodes=(
