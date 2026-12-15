@@ -829,3 +829,23 @@ clarifying intent through an interview.
   tests: 133 pass and the existing sidebar-sizing test fails because a 96 px
   combo box is smaller than its 99 px size hint. The same failure was reproduced
   on unmodified `main`.
+
+### 2026-12-14 — Expand README and cross-platform instructions
+
+**User request**
+
+Document the solver methods and overall functionality, add Windows and macOS
+usage instructions, update this summary log, delete `hi.txt`, and push the
+changes to GitHub.
+
+**AI response / outcome**
+
+- Added descriptions of the linear-static and transient time-stepping methods,
+  their assumptions, outputs, and limitations to `README.md`.
+- Added Python 3.12 setup, GUI launch, CLI examples, and test commands for
+  Windows PowerShell and macOS Terminal.
+- Removed the tracked root-level `hi.txt` file.
+- Prepared the documentation and cleanup changes on `docs/platform-readme`, in
+  accordance with the repository's pull-request workflow.
+- Validation: `git diff --check` passes; no tests were needed for documentation
+  and file-removal changes.
