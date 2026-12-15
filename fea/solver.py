@@ -646,9 +646,11 @@ def solve_linear_transient(
     time_step = duration / n_steps
     times = np.linspace(0.0, duration, n_steps + 1, dtype=np.float64)
 
-    # Stiffness-proportional damping sets the first-mode damping ratio; higher
-    # modes receive proportionally more damping and decay quickly for display.
-    damping = stiffness * (2.0 * damping_ratio / omega_1)
+    # Mass-proportional damping gives each mode the same exponential decay rate.
+    damping = sparse.diags(
+        mass_diagonal * (2.0 * damping_ratio * omega_1),
+        format="csc",
+    )
     free_damping = damping[free][:, free].tocsc()
     fixed_displacements = np.zeros(stiffness.shape[0], dtype=np.float64)
     fixed_displacements[fixed] = prescribed

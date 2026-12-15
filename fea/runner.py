@@ -312,7 +312,7 @@ def analyze_transient_mesh(
     metadata["transient"] = {
         "mass_model": "lumped",
         "integration_method": "Newmark average acceleration",
-        "damping_model": "stiffness-proportional",
+        "damping_model": "mass-proportional",
         "damping_ratio": transient.damping_ratio,
         "time_step_s": transient.time_step_s,
         "duration_s": float(transient.times[-1]),
