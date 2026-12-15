@@ -8,17 +8,20 @@ from fea.boundary_conditions import (
     DisplacementConstraint,
     PointLoad,
 )
-from fea.materials import get_material
+from fea.materials import LinearElasticMaterial, get_material
 from fea.meshing import Mesh
 from fea.solver import (
     PatchTestResult,
     SingularStiffnessError,
+    TransientSolverResult,
     assemble_sparse_stiffness,
     assemble_stiffness,
     constitutive_matrix,
     nodal_von_mises,
     solve_linear_elastic,
+    solve_linear_transient,
     solve_mesh,
+    solve_mesh_transient,
     verify_linear_patch_test,
 )
 
@@ -232,6 +235,73 @@ class SolverTests(unittest.TestCase):
         result = solve_mesh(mesh, get_material("steel"), boundary)
         self.assertEqual((4, 3), result.displacements.shape)
         self.assertEqual((4, 6), result.nodal_stresses.shape)
+
+    def test_damped_transient_response_settles_to_static_solution(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8], dtype=np.int64)
+        forces = np.zeros(12, dtype=np.float64)
+        forces[9] = 10.0
+
+        result = solve_linear_transient(
+            self.nodes,
+            self.tetrahedra,
+            1000.0,
+            0.25,
+            1000.0,
+            forces,
+            fixed,
+            np.zeros(9, dtype=np.float64),
+        )
+
+        self.assertIsInstance(result, TransientSolverResult)
+        self.assertEqual(
+            (len(result.times), 4, 3),
+            result.displacement_history.shape,
+        )
+        self.assertEqual(0.0, result.times[0])
+        self.assertGreater(result.times[-1], 0.0)
+        self.assertGreater(result.first_natural_frequency_hz, 0.0)
+        self.assertLess(result.relative_static_error, 0.02)
+        self.assertTrue(
+            np.allclose(
+                result.displacement_history[-1],
+                result.static_result.displacements,
+                rtol=0.02,
+                atol=1e-12,
+            )
+        )
+
+    def test_transient_mesh_adapter_requires_material_density(self) -> None:
+        mesh = Mesh(
+            nodes=tuple(map(tuple, self.nodes.tolist())),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        boundary = BoundaryConditions(
+            forces=(PointLoad((3,), (10.0, 0.0, 0.0)),),
+            displacements=(
+                DisplacementConstraint((0, 1, 2), (0.0, 0.0, 0.0)),
+            ),
+        )
+
+        with self.assertRaisesRegex(ValueError, "material density"):
+            solve_mesh_transient(
+                mesh,
+                LinearElasticMaterial("custom", 1000.0, 0.25),
+                boundary,
+            )
+
+    def test_transient_solver_rejects_nonpositive_density(self) -> None:
+        fixed = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8], dtype=np.int64)
+        with self.assertRaisesRegex(ValueError, "density"):
+            solve_linear_transient(
+                self.nodes,
+                self.tetrahedra,
+                1000.0,
+                0.25,
+                0.0,
+                np.zeros(12, dtype=np.float64),
+                fixed,
+                np.zeros(9, dtype=np.float64),
+            )
 
     def test_force_entry_is_distributed_across_unique_nodes(self) -> None:
         mesh = Mesh(
