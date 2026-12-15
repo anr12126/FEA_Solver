@@ -7,6 +7,7 @@
 - **STL-to-tetrahedral meshing**: Uses Gmsh to mesh binary or ASCII STL files into linear 4-node tetrahedral elements (`m`, `mm`, or `in` source units converted to meters before solving).
 - **Desktop GUI**: Preview STL geometry (`+Y` up by default) with an interactive Fusion-inspired **ViewCube + XYZ triad** overlay (drag the cube to orbit, click faces/edges/corners or **Home (Iso)** to snap to orthogonal, dimetric, or isometric views), mesh in a cancellable background process, pick planar or gently curved fixed supports (with compact green anchor symbols) and pressure patches or boundary point-load nodes with live hover highlights, measure distances between mesh nodes in the selected STL length unit, and inspect node or element displacement/stress values in a clearable comparison table. Input controls scroll the sidebar without changing values under the pointer, and unfinished load-arrow previews disappear when their editor loses focus. Switch between displacement (`m`), Von Mises stress (`MPa`), shear force (`N`), and bending moment (`N*m`) on the deformed mesh, choose between **Dark mode** (default), **Light mode**, and additional light/dark color themes (`Sage`, `Lavender`, `Sky`, `Midnight Plum`, `Forest Moss`, `Deep Ocean`) from the header **Theme** dropdown, and export `.npz` results.
 - **Sparse linear-elastic solver**: SciPy CSR stiffness assembly and sparse LU solve returning nodal displacements, element strains/stresses, volume-weighted nodal stresses, reaction forces, and nodal Von Mises stress.
+- **Transient response**: The GUI can optionally solve a suddenly applied, held load over time, animate and scrub the computed displacement frames, and report how closely the settled displacement matches the static solution.
 - **CLI pipeline**: Standalone commands for meshing ([`mesh_cli.py`](mesh_cli.py)), solving ([`run_cli.py`](run_cli.py)), and rendering static 3D plots ([`plot_results.py`](plot_results.py)).
 
 ## Installation
@@ -39,11 +40,12 @@ Press **Ctrl+C** in the launching terminal to exit.
    - **Pressure load**: Click **Pick pressure surface**, hover/click a planar or gently curved patch, choose **Direction** (**Normal to surface** or **X/Y/Z axis**), enter a signed pressure (`MPa`, `kPa`, `Pa`, `psi` — positive follows the outward normal or positive axis, negative reverses it), preview the arrows, and add the load. Select an entry in the **Pressure load** list below (or double-click it) to **Edit selected** (update direction, magnitude, unit, or surface) or **Remove selected**.
    - **Point load**: Click **Pick point-load node**, hover/click a boundary node, enter X/Y/Z components (`N`, `kN`, `lbf`), preview the arrow, and click **Add point force**. Select an entry in the **Point load** list below (or double-click it) to **Edit selected** (update components, unit, or node) or **Remove selected**.
    - Click **Reset all loads & fixtures** to clear all applied forces, pressures, fixed supports, and pending picks at once while keeping the generated mesh.
-5. **Solve & Inspect**: **Run analysis** enables once a mesh, fixed support, and at least one load exist. After solving in the background:
-   - Switch **Color field** between **Displacement (m)**, **Von Mises stress (MPa)**, **Shear force (N)**, **Bending moment (N*m)**, and **None (loads & fixtures)** (shows the undeformed model with only its applied loads and fixtures).
+5. **Solve & Inspect**: **Run analysis** enables once a mesh, fixed support, and at least one load exist. Choose **Linear static** (the default) or **Time-stepping**. Time-stepping applies the configured force and pressure loads as a step at the start of the run and holds them constant. The built-in steel and aluminum materials include density; a custom material requires a positive density for time-stepping. The transient solver uses lumped tetrahedral mass and Newmark average-acceleration integration, with model-scaled defaults: 0.7 damping ratio at the first natural frequency, 120 steps per first-mode period, and a duration of five decay exponents. These defaults provide an exploratory animation, not a user-configurable transient test setup. Nonlinear materials, physical contact, and other load histories are not supported.
+   - In time-stepping mode, the **Play** button and slider animate or scrub the displacement history. Transient visualization shows displacement only; other result fields and probes are disabled. The status reports the relative difference between the last transient frame and the static result; a difference of at most 2% is reported as matching.
+   - For static results, switch **Color field** between **Displacement (m)**, **Von Mises stress (MPa)**, **Shear force (N)**, **Bending moment (N*m)**, and **None (loads & fixtures)** (the undeformed model with only its applied loads and fixtures).
    - Adjust **Display exaggeration** (auto-scaled to 10% of model size, including values below `1x` for large deflections; disabled in **None (loads & fixtures)** view).
-   - Choose **Node** or **Element** and stress unit (`MPa`, `kPa`, `Pa`, `psi`), then click **Probe results** to inspect both displacement and stress together. Hovering over nodes highlights the target node and displays a floating readout card with Von Mises stress and displacement (`Magnitude` and `X, Y, Z`) directly over the cursor; clicking records both displacement and stress in the full-width, theme-matched **Probed Results** table below the 3D viewport, which can be resized via the splitter or cleared.
-   - Click **Save raw data...** to write a self-contained `.npz` archive or **Save PNG...** to export the current 3D viewport as a PNG image (nothing is written until you export).
+   - For static results, choose **Node** or **Element** and a stress unit (`MPa`, `kPa`, `Pa`, `psi`), then click **Probe results** to inspect displacement and stress together. Hovering over nodes highlights the target and displays a readout card with Von Mises stress and displacement over the cursor; clicking records both in the full-width, theme-matched **Probed Results** table below the 3D viewport.
+   - Click **Save raw data...** to write a self-contained `.npz` archive or **Save PNG...** to export the current 3D viewport as a PNG image.
 
 ## Command-Line Usage
 
@@ -131,6 +133,11 @@ Archives written by `run_cli.py` and GUI **Save raw data...** contain:
 | `reaction_forces` | `(n_nodes, 3)` | Nodal reaction forces (`N`) |
 | `nodal_von_mises` | `(n_nodes,)` | Nodal Von Mises stress (`Pa`) |
 | `metadata_json` | scalar string | Format version, source unit/scale, mesh size, material, units, stress order |
+| `transient_times_s` | `(n_steps + 1,)` | Time values for transient analyses (`s`) |
+| `transient_displacements_m` | `(n_steps + 1, n_nodes, 3)` | Nodal displacement at each transient time step (`m`) |
+| `transient_relative_static_error` | scalar float | Relative free-DOF displacement difference from the static solution |
+
+Static archives contain the first nine entries. Time-stepping archives add the last three entries.
 
 Stress and strain Voigt component order is `[xx, yy, zz, xy, yz, zx]`.
 
@@ -139,13 +146,21 @@ Stress and strain Voigt component order is `[xx, yy, zz, xy, yz, zx]`.
 Public helpers are re-exported from [`fea/__init__.py`](fea/__init__.py):
 
 ```python
-from fea import analyze_mesh, generate_mesh, get_material, load_boundary_conditions
+from fea import analyze_mesh, analyze_transient_mesh, generate_mesh, get_material, load_boundary_conditions
 
 mesh = generate_mesh("Simple_Beam.STL", mesh_size=100.0)
 material = get_material("steel")
 bcs = load_boundary_conditions("examples/simple_beam_smoke_boundary_conditions.json")
 analysis = analyze_mesh(mesh, source_unit="mm", material=material, boundary_conditions=bcs)
 print(analysis.nodal_von_mises.max())  # Pa
+
+transient = analyze_transient_mesh(
+    mesh,
+    source_unit="mm",
+    material=material,
+    boundary_conditions=bcs,
+)
+print(transient.transient.relative_static_error)  # Relative settled-vs-static error
 ```
 
 | Module | Responsibility |
@@ -155,8 +170,8 @@ print(analysis.nodal_von_mises.max())  # Pa
 | [`fea/boundary_conditions.py`](fea/boundary_conditions.py) | `PointLoad`, `DisplacementConstraint`, `BoundaryConditions`, JSON loader |
 | [`fea/units.py`](fea/units.py) | SI unit conversions (`N`/`kN`/`lbf`, `Pa`/`kPa`/`MPa`/`psi`, `GPa`/`ksi`) |
 | [`fea/surface_selection.py`](fea/surface_selection.py) | Boundary-face extraction, `SurfaceRegionSelector`, surface pressure loads |
-| [`fea/solver.py`](fea/solver.py) | Sparse CSR assembly/LU solve, `solve_mesh()`, Von Mises, linear patch test |
-| [`fea/runner.py`](fea/runner.py) | Unit normalization, in-memory analysis (`analyze_mesh`), `.npz` export |
+| [`fea/solver.py`](fea/solver.py) | Sparse CSR assembly/LU solve, static and transient mesh solvers, Von Mises, linear patch test |
+| [`fea/runner.py`](fea/runner.py) | Unit normalization, in-memory static/transient analyses, `.npz` export |
 | [`fea/plotting.py`](fea/plotting.py) | Archive validation and 3D Matplotlib stress/deformation plots |
 | [`fea/gui.py`](fea/gui.py) | `MainWindow` workflow coordination |
 | [`fea/gui_model.py`](fea/gui_model.py) | Translating GUI inputs into SI solver dataclasses |
@@ -169,7 +184,7 @@ Further specifications: [`MESH_FORMAT.md`](MESH_FORMAT.md) and [`docs/specs/engi
 
 ## Testing
 
-Run the full standard-library `unittest` suite (109 tests across 13 test modules, covering kinematics, compatibility, constitutive behavior, equilibrium, linear affine patch test, meshing, boundary conditions, units, runner, CLI, plotting, surface selection, and GUI interactions/appearance):
+Run the standard-library `unittest` suite (covering static and transient solver behavior, static-result comparison, meshing, boundary conditions, units, runner, CLI, plotting, surface selection, and GUI interactions/appearance):
 
 ```bash
 ./.venv/bin/python -m unittest discover -s tests -v

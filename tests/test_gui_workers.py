@@ -8,8 +8,11 @@ from unittest.mock import Mock, patch
 
 from PySide6 import QtCore, QtWidgets
 
+from fea.boundary_conditions import BoundaryConditions, PointLoad
 from fea.gui import MainWindow
-from fea.gui_workers import _MeshWorker
+from fea.gui_workers import _AnalysisWorker, _MeshWorker
+from fea.materials import get_material
+from fea.meshing import Mesh
 
 
 def _wait_for_worker_cancellation(
@@ -119,3 +122,36 @@ class GuiWorkerTests(unittest.TestCase):
         finally:
             window._worker = None
             window.close()
+
+    def test_analysis_worker_dispatches_transient_mode(self) -> None:
+        mesh = Mesh(
+            nodes=(
+                (0.0, 0.0, 0.0),
+                (1.0, 0.0, 0.0),
+                (0.0, 1.0, 0.0),
+                (0.0, 0.0, 1.0),
+            ),
+            tetrahedra=((0, 1, 2, 3),),
+        )
+        boundary = BoundaryConditions(
+            forces=(PointLoad((3,), (10.0, 0.0, 0.0)),),
+        )
+        worker = _AnalysisWorker(
+            mesh,
+            "m",
+            get_material("steel"),
+            boundary,
+            1.0,
+            analysis_method="transient",
+        )
+        results = []
+        failures = []
+        worker.signals.succeeded.connect(results.append)
+        worker.signals.failed.connect(failures.append)
+
+        with patch("fea.gui_workers.analyze_transient_mesh", return_value="result") as solve:
+            worker.run()
+
+        solve.assert_called_once_with(mesh, "m", get_material("steel"), boundary, 1.0)
+        self.assertEqual(["result"], results)
+        self.assertEqual([], failures)

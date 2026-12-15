@@ -653,6 +653,7 @@ class SurfaceViewer:
         nodal_shear_force: np.ndarray | None = None,
         nodal_bending_moment: np.ndarray | None = None,
         display_field: str = "displacement",
+        display_range: tuple[float, float] | None = None,
     ) -> pv.UnstructuredGrid:
         if display_field == "none":
             grid = deformed_mesh_grid(
@@ -698,6 +699,7 @@ class SurfaceViewer:
             grid,
             scalars=scalars,
             cmap="turbo",
+            clim=display_range,
             show_edges=True,
             edge_color="#728197" if state.dark_mode else "#3d4852",
             scalar_bar_args={
@@ -757,6 +759,36 @@ class SurfaceViewer:
                 preview=True,
             )
         return grid
+
+    def update_deformed_mesh(
+        self,
+        grid: pv.UnstructuredGrid,
+        mesh: Mesh,
+        displacements: np.ndarray,
+        display_scale: float,
+    ) -> None:
+        """Update an existing result grid for transient animation playback."""
+
+        nodes = np.asarray(mesh.nodes, dtype=np.float64)
+        displacement_array = np.asarray(displacements, dtype=np.float64)
+        if displacement_array.shape != nodes.shape or not np.all(
+            np.isfinite(displacement_array)
+        ):
+            raise ValueError("displacements must be finite values with shape (n_nodes, 3)")
+        if (
+            isinstance(display_scale, bool)
+            or not np.isfinite(display_scale)
+            or display_scale <= 0
+        ):
+            raise ValueError("display_scale must be finite and positive")
+        grid.points = nodes + displacement_array * display_scale
+        grid.point_data["displacement_magnitude_m"] = np.linalg.norm(
+            displacement_array,
+            axis=1,
+        )
+        grid.GetPoints().Modified()
+        grid.Modified()
+        self._plotter.render()
 
     def update_hovered_point_node(
         self,

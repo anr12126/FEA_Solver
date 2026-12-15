@@ -18,12 +18,15 @@ from .solver import (
     SingularStiffnessError,
     PatchTestResult,
     SolverResult,
+    TransientSolverResult,
     assemble_sparse_stiffness,
     assemble_stiffness,
     constitutive_matrix,
     nodal_von_mises,
     solve_linear_elastic,
+    solve_linear_transient,
     solve_mesh,
+    solve_mesh_transient,
     verify_linear_patch_test,
 )
 from .plotting import (
@@ -35,6 +38,7 @@ from .plotting import (
 )
 from .runner import (
     AnalysisOutput,
+    analyze_transient_mesh,
     convert_mesh_to_meters,
     run_analysis,
     run_mesh_analysis,
@@ -52,6 +56,8 @@ __all__ = [
     "PatchTestResult",
     "SingularStiffnessError",
     "SolverResult",
+    "TransientSolverResult",
+    "analyze_transient_mesh",
     "assemble_stiffness",
     "assemble_sparse_stiffness",
     "constitutive_matrix",
@@ -70,7 +76,9 @@ __all__ = [
     "run_analysis",
     "run_mesh_analysis",
     "solve_linear_elastic",
+    "solve_linear_transient",
     "solve_mesh",
+    "solve_mesh_transient",
     "source_unit_scale",
     "verify_linear_patch_test",
     "write_mesh_file",

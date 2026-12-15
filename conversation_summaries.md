@@ -802,12 +802,30 @@ Under results, have one button save the raw data and another save the viewport a
 - Added `test_save_png_button_exports_viewport_png_and_validates_extension` in `tests/test_gui.py`, updated `README.md`, and verified all tests pass before committing and pushing to `origin/main`.
 - Validation: `QT_QPA_PLATFORM=offscreen ./.venv/bin/python -m unittest discover -s tests -v` passes all 129 tests; `git diff --check` passes.
 
-### YYYY-MM-DD — Short topic
+### 2026-12-14 — Add transient time-stepping FEA analysis
 
 **User request**
 
-What the engineer asked their AI to do.
+Add a toggleable time-stepping method to the STL FEA GUI, animate the gradual
+displacement response, and do the work on a `time-stepping` branch after
+clarifying intent through an interview.
 
 **AI response / outcome**
 
-What the AI did or answered, including relevant files/tasks and validation results.
+- Confirmed the desired first version: linear transient dynamics using a
+  suddenly applied, held load and damped response; nonlinear materials,
+  physical contact, and alternate load histories are out of scope.
+- Created the `time-stepping` branch and implemented the Newmark
+  average-acceleration solver, lumped tetrahedral mass, transient runner/archive
+  output, worker dispatch, and incremental mesh viewer updates.
+- Added GUI selection between static and time-stepping analysis, custom-material
+  density input, playback and scrubbing, and a visible settled-vs-static
+  displacement comparison. Documented the assumptions and archive fields in
+  `README.md`.
+- Set the default resolution to 120 steps per first-mode period after a sample
+  beam comparison showed 1.51% settled displacement error, within the GUI's 2%
+  match threshold.
+- Targeted transient GUI tests pass. The full standard-library suite runs 134
+  tests: 133 pass and the existing sidebar-sizing test fails because a 96 px
+  combo box is smaller than its 99 px size hint. The same failure was reproduced
+  on unmodified `main`.

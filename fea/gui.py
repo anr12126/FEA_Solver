@@ -217,6 +217,10 @@ class MainWindow(QtWidgets.QMainWindow):
         self._updating_point_force_fields = False
         self._view_cube: ViewCubeOverlay | None = None
         self._theme_id = DEFAULT_THEME_ID
+        self._animation_frame_index = 0
+        self._transient_displacement_clim = 0.0
+        self._animation_timer = QtCore.QTimer(self)
+        self._animation_timer.setInterval(50)
 
         self._build_widgets()
         self._viewer = SurfaceViewer(self.plotter)
@@ -254,7 +258,7 @@ class MainWindow(QtWidgets.QMainWindow):
         app_title = QtWidgets.QLabel("Finite Element Analysis")
         app_title.setObjectName("appTitle")
         app_subtitle = QtWidgets.QLabel(
-            "Linear-static structural analysis from STL to results"
+            "Linear-elastic static and transient analysis from STL to results"
         )
         app_subtitle.setObjectName("appSubtitle")
         brand_copy_layout.addWidget(eyebrow)
@@ -279,7 +283,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._theme_selector,
             alignment=QtCore.Qt.AlignmentFlag.AlignVCenter,
         )
-        header_badge = QtWidgets.QLabel("LINEAR STATIC")
+        header_badge = QtWidgets.QLabel("STATIC / TRANSIENT")
         header_badge.setObjectName("viewerTag")
         header_layout.addWidget(
             header_badge,
@@ -353,6 +357,15 @@ class MainWindow(QtWidgets.QMainWindow):
         self._poisson_ratio.setRange(-0.999999, 0.499999)
         self._poisson_ratio.setDecimals(6)
         self._poisson_ratio.setValue(0.3)
+        self._density = _TrimmedDoubleSpinBox()
+        self._density.setRange(0.0, 1_000_000_000.0)
+        self._density.setDecimals(3)
+        self._density.setValue(0.0)
+        self._density.setSuffix(" kg/m^3")
+        self._density.setToolTip(
+            "Required when time-stepping uses a custom material"
+        )
+        self._density_label = QtWidgets.QLabel("Density:")
         modulus_row = QtWidgets.QHBoxLayout()
         modulus_row.addWidget(self._youngs_modulus, stretch=1)
         modulus_row.addWidget(self._modulus_unit)
@@ -361,9 +374,17 @@ class MainWindow(QtWidgets.QMainWindow):
         custom_form_layout.setContentsMargins(0, 0, 0, 0)
         custom_form_layout.addRow("Young's modulus:", modulus_row)
         custom_form_layout.addRow("Poisson's ratio:", self._poisson_ratio)
+        custom_form_layout.addRow(self._density_label, self._density)
         material_layout.addRow("Preset:", self._material)
         material_layout.addRow(self._custom_material_form)
         controls_layout.addWidget(material_group)
+
+        analysis_method_layout = QtWidgets.QFormLayout()
+        self._analysis_method = QtWidgets.QComboBox()
+        self._analysis_method.addItem("Linear static", "static")
+        self._analysis_method.addItem("Time-stepping", "transient")
+        analysis_method_layout.addRow("Method:", self._analysis_method)
+        controls_layout.addLayout(analysis_method_layout)
 
         selection_group = QtWidgets.QGroupBox("Fixed support")
         selection_group.setObjectName("fixedSupportSection")
@@ -560,6 +581,17 @@ class MainWindow(QtWidgets.QMainWindow):
         self._result_field.addItem("None (loads & fixtures)", "none")
         self._result_field.setEnabled(False)
         deformation_layout.addRow("Color field:", self._result_field)
+        self._animation_button = QtWidgets.QPushButton("Play")
+        self._animation_button.setEnabled(False)
+        self._animation_slider = QtWidgets.QSlider(
+            QtCore.Qt.Orientation.Horizontal
+        )
+        self._animation_slider.setRange(0, 0)
+        self._animation_slider.setEnabled(False)
+        self._animation_time = QtWidgets.QLabel("Time: --")
+        deformation_layout.addRow(self._animation_button)
+        deformation_layout.addRow("Time step:", self._animation_slider)
+        deformation_layout.addRow(self._animation_time)
         self._deformation_scale = _TrimmedDoubleSpinBox()
         self._deformation_scale.setRange(1e-6, 1_000_000.0)
         self._deformation_scale.setDecimals(6)
@@ -782,6 +814,14 @@ class MainWindow(QtWidgets.QMainWindow):
             self._reset_all_loads_and_fixtures
         )
         self._run_button.clicked.connect(self._run_analysis)
+        self._analysis_method.currentIndexChanged.connect(
+            self._update_transient_material_controls
+        )
+        self._animation_button.clicked.connect(self._toggle_transient_animation)
+        self._animation_slider.valueChanged.connect(
+            self._on_animation_frame_changed
+        )
+        self._animation_timer.timeout.connect(self._advance_transient_animation)
         self._home_view_button.clicked.connect(self._align_isometric_home)
         self._theme_selector.currentIndexChanged.connect(self._on_theme_changed)
         self._material.currentTextChanged.connect(self._update_material_controls)
@@ -792,6 +832,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._deformation_scale.valueChanged.connect(self._render_deformed_mesh)
         self._displayed_modulus_unit = self._modulus_unit.currentText()
         self._update_material_controls(self._material.currentText())
+        self._update_transient_material_controls()
         application = QtWidgets.QApplication.instance()
         if application is not None:
             application.focusChanged.connect(self._on_load_editor_focus_changed)
@@ -1152,6 +1193,17 @@ class MainWindow(QtWidgets.QMainWindow):
 
     def _discard_analysis_output(self) -> bool:
         had_output = self._analysis_output is not None
+        self._animation_timer.stop()
+        self._animation_frame_index = 0
+        self._transient_displacement_clim = 0.0
+        self._animation_button.setText("Play")
+        self._animation_button.setEnabled(False)
+        self._animation_slider.blockSignals(True)
+        self._animation_slider.setRange(0, 0)
+        self._animation_slider.setValue(0)
+        self._animation_slider.blockSignals(False)
+        self._animation_slider.setEnabled(False)
+        self._animation_time.setText("Time: --")
         if self._picking_enabled and self._active_pick_kind in ("measure", "probe"):
             self._cancel_picking()
         self._hide_probe_hover_card()
@@ -1161,6 +1213,9 @@ class MainWindow(QtWidgets.QMainWindow):
         self._save_results_button.setEnabled(False)
         self._save_png_button.setEnabled(False)
         self._probe_button.setEnabled(False)
+        self._probe_status.setText(
+            "Run an analysis to probe node or element results."
+        )
         self._clear_probe_table()
         return had_output
 
@@ -2294,6 +2349,9 @@ class MainWindow(QtWidgets.QMainWindow):
     def _update_material_controls(self, material_name: str) -> None:
         self._custom_material_form.setEnabled(True)
         if material_name == "custom":
+            self._update_transient_material_controls(
+                self._analysis_method.currentIndex()
+            )
             return
 
         material = get_material(material_name)
@@ -2305,6 +2363,18 @@ class MainWindow(QtWidgets.QMainWindow):
             material.youngs_modulus / modulus_scale,
             material.poisson_ratio,
         )
+        self._update_transient_material_controls(
+            self._analysis_method.currentIndex()
+        )
+
+    @QtCore.Slot(int)
+    def _update_transient_material_controls(self, _index: int | None = None) -> None:
+        show_density = (
+            self._analysis_method.currentData() == "transient"
+            and self._material.currentText() == "custom"
+        )
+        self._density_label.setVisible(show_density)
+        self._density.setVisible(show_density)
 
     @QtCore.Slot(str)
     def _on_modulus_unit_changed(self, unit: str) -> None:
@@ -2356,6 +2426,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._youngs_modulus,
             self._modulus_unit,
             self._poisson_ratio,
+            self._density,
+            self._analysis_method,
             self._select_surface_button,
             self._save_fixture_button,
             self._cancel_fixture_edit_button,
@@ -2390,6 +2462,8 @@ class MainWindow(QtWidgets.QMainWindow):
             self._reset_boundaries_button,
             self._mesh_button,
             self._result_field,
+            self._animation_button,
+            self._animation_slider,
             self._deformation_scale,
             self._save_results_button,
             self._save_png_button,
@@ -2402,7 +2476,10 @@ class MainWindow(QtWidgets.QMainWindow):
             self._select_pressure_button.setEnabled(self._surface is not None)
             self._select_point_button.setEnabled(self._surface is not None)
             self._update_measurement_controls()
-            self._probe_button.setEnabled(self._analysis_output is not None)
+            self._probe_button.setEnabled(
+                self._analysis_output is not None
+                and getattr(self._analysis_output, "transient", None) is None
+            )
             self._update_fixture_controls()
             self._update_pressure_controls()
             self._update_point_force_controls()
@@ -2840,12 +2917,23 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         material_name = self._material.currentText()
+        analysis_method = str(self._analysis_method.currentData() or "static")
         try:
+            density = self._density.value()
+            if (
+                material_name == "custom"
+                and analysis_method == "transient"
+                and density <= 0
+            ):
+                raise ValueError(
+                    "enter a positive custom-material density for time-stepping"
+                )
             material = (
                 custom_material(
                     self._youngs_modulus.value(),
                     self._modulus_unit.currentText(),
                     self._poisson_ratio.value(),
+                    density=density if density > 0 else None,
                 )
                 if material_name == "custom"
                 else get_material(material_name)
@@ -2865,18 +2953,25 @@ class MainWindow(QtWidgets.QMainWindow):
             self._status.setText(f"Invalid analysis input: {exc}")
             return
 
+        self._animation_timer.stop()
+        self._animation_button.setText("Play")
         worker = _AnalysisWorker(
             self._mesh,
             self._unit.currentText(),
             material,
             boundary_conditions,
             self._mesh_size.value(),
+            analysis_method=analysis_method,
         )
         worker.signals.succeeded.connect(self._on_analysis_ready)
         worker.signals.failed.connect(self._on_analysis_failed)
         self._analysis_worker = worker
         self._set_analysis_busy(True)
-        self._status.setText("Solving the linear-static analysis...")
+        self._status.setText(
+            "Solving the damped time-stepping analysis..."
+            if analysis_method == "transient"
+            else "Solving the linear-static analysis..."
+        )
         self._thread_pool.start(worker)
 
     @QtCore.Slot(object)
@@ -2888,8 +2983,41 @@ class MainWindow(QtWidgets.QMainWindow):
             return
 
         self._analysis_output = result
+        self._displayed_result_grid = None
+        self._animation_frame_index = 0
+        if result.transient is not None:
+            self._transient_displacement_clim = float(
+                np.max(
+                    np.linalg.norm(
+                        result.transient.displacement_history,
+                        axis=2,
+                    )
+                )
+            )
+            self._animation_slider.blockSignals(True)
+            self._animation_slider.setRange(
+                0,
+                len(result.transient.times) - 1,
+            )
+            self._animation_slider.setValue(0)
+            self._animation_slider.blockSignals(False)
+            self._update_animation_time_label()
+            self._result_field.setCurrentIndex(
+                self._result_field.findData("displacement")
+            )
+        else:
+            self._animation_slider.setRange(0, 0)
+            self._animation_time.setText("Time: --")
         self._clear_probe_table()
-        self._probe_button.setEnabled(True)
+        self._probe_button.setEnabled(result.transient is None)
+        if result.transient is None:
+            self._probe_status.setText(
+                "Run an analysis to probe node or element results."
+            )
+        else:
+            self._probe_status.setText(
+                "Transient frames currently support displacement animation only."
+            )
         nodes = np.asarray(result.mesh.nodes, dtype=np.float64)
         max_displacement = float(
             np.max(np.linalg.norm(result.result.displacements, axis=1))
@@ -2911,6 +3039,21 @@ class MainWindow(QtWidgets.QMainWindow):
         self._set_analysis_busy(False)
         self._render_deformed_mesh()
         self.plotter.reset_camera()
+        if result.transient is not None:
+            comparison = (
+                "matches the static result within 2%"
+                if result.transient.relative_static_error <= 0.02
+                else "differs from the static result by more than 2%"
+            )
+            self._status.setText(
+                "Time-stepping complete: settled displacement "
+                f"{comparison} "
+                f"({result.transient.relative_static_error:.2%} relative error). "
+                "Playing computed time steps."
+            )
+            self._animation_timer.start()
+            self._animation_button.setText("Pause")
+            return
         if model_size > 0 and max_displacement > 0.1 * model_size:
             self._status.setText(
                 f"Analysis complete (max displacement {max_displacement:.3g} m, "
@@ -2927,27 +3070,100 @@ class MainWindow(QtWidgets.QMainWindow):
 
     @QtCore.Slot(str)
     def _on_analysis_failed(self, message: str) -> None:
+        self._animation_timer.stop()
+        self._animation_button.setText("Play")
         self._analysis_worker = None
         self._set_analysis_busy(False)
         self._status.setText(f"Analysis failed: {message}")
 
     def _update_result_controls(self, *, busy: bool = False) -> None:
         has_output = self._analysis_output is not None
+        is_transient = (
+            has_output
+            and getattr(self._analysis_output, "transient", None) is not None
+        )
         display_field = str(self._result_field.currentData() or "displacement")
-        self._result_field.setEnabled(not busy and has_output)
+        self._result_field.setEnabled(
+            not busy and has_output and not is_transient
+        )
         self._deformation_scale.setEnabled(
-            not busy and has_output and display_field != "none"
+            not busy
+            and has_output
+            and (is_transient or display_field != "none")
         )
         self._save_png_button.setEnabled(not busy and has_output)
+        self._animation_button.setEnabled(not busy and is_transient)
+        self._animation_slider.setEnabled(not busy and is_transient)
 
     @QtCore.Slot(int)
     def _on_result_field_changed(self, _index: int) -> None:
         self._update_result_controls()
         self._render_deformed_mesh()
 
+    @QtCore.Slot()
+    def _toggle_transient_animation(self) -> None:
+        output = self._analysis_output
+        transient = getattr(output, "transient", None)
+        if output is None or transient is None:
+            return
+        if self._animation_timer.isActive():
+            self._animation_timer.stop()
+            self._animation_button.setText("Play")
+            return
+        if self._animation_frame_index >= len(output.transient.times) - 1:
+            self._animation_frame_index = 0
+            self._animation_slider.setValue(0)
+        self._animation_button.setText("Pause")
+        self._animation_timer.start()
+
+    @QtCore.Slot(int)
+    def _on_animation_frame_changed(self, frame_index: int) -> None:
+        output = self._analysis_output
+        if output is None or getattr(output, "transient", None) is None:
+            return
+        self._animation_frame_index = frame_index
+        self._update_animation_time_label()
+        self._render_deformed_mesh()
+
+    @QtCore.Slot()
+    def _advance_transient_animation(self) -> None:
+        output = self._analysis_output
+        transient = getattr(output, "transient", None)
+        if output is None or transient is None:
+            self._animation_timer.stop()
+            self._animation_button.setText("Play")
+            return
+        last_frame = len(transient.times) - 1
+        if self._animation_frame_index >= last_frame:
+            self._animation_timer.stop()
+            self._animation_button.setText("Play")
+            return
+        self._animation_frame_index += 1
+        self._animation_slider.blockSignals(True)
+        self._animation_slider.setValue(self._animation_frame_index)
+        self._animation_slider.blockSignals(False)
+        self._update_animation_time_label()
+        self._render_deformed_mesh()
+        if self._animation_frame_index == last_frame:
+            self._animation_timer.stop()
+            self._animation_button.setText("Play")
+
+    def _update_animation_time_label(self) -> None:
+        output = self._analysis_output
+        transient = getattr(output, "transient", None)
+        if output is None or transient is None:
+            self._animation_time.setText("Time-step animation unavailable")
+            return
+        times = transient.times
+        frame_index = min(self._animation_frame_index, len(times) - 1)
+        self._animation_time.setText(
+            f"Time: {times[frame_index]:.4g} / {times[-1]:.4g} s"
+        )
+
     @QtCore.Slot(float)
     def _render_deformed_mesh(self, scale: float | None = None) -> None:
         output = self._analysis_output
+        transient = getattr(output, "transient", None)
         state = self._surface_viewer_state()
         if output is None or state is None:
             return
@@ -2965,6 +3181,36 @@ class MainWindow(QtWidgets.QMainWindow):
             self._hide_probe_hover_card()
         display_scale = self._deformation_scale.value() if scale is None else scale
         display_field = str(self._result_field.currentData() or "displacement")
+        if transient is not None:
+            frame_index = min(
+                self._animation_frame_index,
+                len(transient.times) - 1,
+            )
+            displacements = transient.displacement_history[frame_index]
+            display_field = "displacement"
+            if (
+                scale is None
+                and restart_pick_kind is None
+                and self._displayed_result_grid is not None
+            ):
+                self._viewer.update_deformed_mesh(
+                    self._displayed_result_grid,
+                    output.mesh,
+                    displacements,
+                    display_scale,
+                )
+                self._update_animation_time_label()
+                return
+            display_range = (
+                0.0,
+                max(
+                    self._transient_displacement_clim,
+                    np.finfo(np.float64).eps,
+                ),
+            )
+        else:
+            displacements = output.result.displacements
+            display_range = None
         applied_forces = getattr(output, "applied_forces", None)
         shear_force, bending_moment = (
             nodal_shear_and_bending_moment(
@@ -2978,13 +3224,14 @@ class MainWindow(QtWidgets.QMainWindow):
         self._clear_viewer()
         self._displayed_result_grid = self._viewer.render_deformed_mesh(
             output.mesh,
-            output.result.displacements,
+            displacements,
             display_scale,
             state,
             nodal_von_mises=getattr(output, "nodal_von_mises", None),
             nodal_shear_force=shear_force,
             nodal_bending_moment=bending_moment,
             display_field=display_field,
+            display_range=display_range,
         )
         self._render_measurement_overlay()
         self._render_probe_marker()
@@ -2992,6 +3239,7 @@ class MainWindow(QtWidgets.QMainWindow):
             self._start_model_picking(restart_pick_kind)
 
     def closeEvent(self, event: QtCore.QEvent) -> None:
+        self._animation_timer.stop()
         if self._worker is not None:
             self._worker.cancel()
         application = QtWidgets.QApplication.instance()
