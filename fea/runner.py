@@ -14,7 +14,13 @@ import numpy as np
 from .boundary_conditions import BoundaryConditions, load_boundary_conditions
 from .materials import LinearElasticMaterial, get_material
 from .meshing import Mesh, generate_mesh
-from .solver import SolverResult, nodal_von_mises, solve_mesh
+from .solver import (
+    SolverResult,
+    TransientSolverResult,
+    nodal_von_mises,
+    solve_mesh,
+    solve_mesh_transient,
+)
 
 
 _UNIT_TO_METERS = {
@@ -46,6 +52,7 @@ class AnalysisOutput:
     nodal_von_mises: np.ndarray
     archive_metadata: dict[str, Any]
     applied_forces: np.ndarray | None = None
+    transient: TransientSolverResult | None = None
 
 
 def source_unit_scale(source_unit: str) -> float:
@@ -113,22 +120,37 @@ def _write_result_archive(
     result: SolverResult,
     nodal_von_mises_stress: np.ndarray,
     metadata: dict[str, Any],
+    transient: TransientSolverResult | None = None,
 ) -> Path:
     if output_path.suffix.lower() != ".npz":
         raise ValueError("output_path must have a .npz extension")
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("wb") as archive_file:
+        arrays: dict[str, np.ndarray] = {
+            "nodes_m": np.asarray(mesh.nodes, dtype=np.float64),
+            "tetrahedra": np.asarray(mesh.tetrahedra, dtype=np.int64),
+            "displacements": result.displacements,
+            "element_stresses": result.element_stresses,
+            "element_strains": result.element_strains,
+            "nodal_stresses": result.nodal_stresses,
+            "reaction_forces": result.reaction_forces,
+            "nodal_von_mises": nodal_von_mises_stress,
+            "metadata_json": np.asarray(json.dumps(metadata, sort_keys=True), dtype=np.str_),
+        }
+        if transient is not None:
+            arrays.update(
+                {
+                    "transient_times_s": transient.times,
+                    "transient_displacements_m": transient.displacement_history,
+                    "transient_relative_static_error": np.asarray(
+                        transient.relative_static_error,
+                        dtype=np.float64,
+                    ),
+                }
+            )
         np.savez_compressed(
             archive_file,
-            nodes_m=np.asarray(mesh.nodes, dtype=np.float64),
-            tetrahedra=np.asarray(mesh.tetrahedra, dtype=np.int64),
-            displacements=result.displacements,
-            element_stresses=result.element_stresses,
-            element_strains=result.element_strains,
-            nodal_stresses=result.nodal_stresses,
-            reaction_forces=result.reaction_forces,
-            nodal_von_mises=nodal_von_mises_stress,
-            metadata_json=np.asarray(json.dumps(metadata, sort_keys=True), dtype=np.str_),
+            **arrays,
         )
     return output_path
 
@@ -268,6 +290,46 @@ def analyze_mesh(
     )
 
 
+def analyze_transient_mesh(
+    mesh: Mesh,
+    source_unit: str,
+    material: LinearElasticMaterial,
+    boundary_conditions: BoundaryConditions,
+    mesh_size: float | None = None,
+) -> AnalysisOutput:
+    """Solve a step-load transient analysis and retain its full history in memory."""
+
+    scale = source_unit_scale(source_unit)
+    unit = source_unit.strip().lower()
+    validated_mesh_size = _validate_mesh_size(mesh_size)
+    meter_mesh = convert_mesh_to_meters(mesh, unit)
+    transient = solve_mesh_transient(meter_mesh, material, boundary_conditions)
+    result = transient.static_result
+    von_mises = nodal_von_mises(result.nodal_stresses)
+    applied_forces = _assemble_applied_forces(len(meter_mesh.nodes), boundary_conditions)
+    metadata = _metadata(unit, scale, validated_mesh_size, material)
+    metadata["analysis_method"] = "linear_transient_step"
+    metadata["transient"] = {
+        "mass_model": "lumped",
+        "integration_method": "Newmark average acceleration",
+        "damping_model": "stiffness-proportional",
+        "damping_ratio": transient.damping_ratio,
+        "time_step_s": transient.time_step_s,
+        "duration_s": float(transient.times[-1]),
+        "first_natural_frequency_hz": transient.first_natural_frequency_hz,
+        "relative_static_error": transient.relative_static_error,
+    }
+    return AnalysisOutput(
+        output_path=None,
+        mesh=meter_mesh,
+        result=result,
+        nodal_von_mises=von_mises,
+        archive_metadata=metadata,
+        applied_forces=applied_forces,
+        transient=transient,
+    )
+
+
 def save_analysis_output(
     analysis: AnalysisOutput,
     output_path: str | Path,
@@ -281,6 +343,7 @@ def save_analysis_output(
         analysis.result,
         analysis.nodal_von_mises,
         analysis.archive_metadata,
+        analysis.transient,
     )
 
 

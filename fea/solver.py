@@ -35,6 +35,8 @@ class TransientSolverResult:
     static_result: SolverResult
     relative_static_error: float
     first_natural_frequency_hz: float
+    time_step_s: float
+    damping_ratio: float
 
 
 @dataclass(frozen=True)
@@ -716,6 +718,8 @@ def solve_linear_transient(
         static_result=static_result,
         relative_static_error=relative_static_error,
         first_natural_frequency_hz=omega_1 / (2.0 * np.pi),
+        time_step_s=time_step,
+        damping_ratio=damping_ratio,
     )
 
 
