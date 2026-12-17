@@ -204,7 +204,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._mesh_size.setRange(0.000001, 1_000_000_000.0)
         self._mesh_size.setDecimals(6)
         self._mesh_size.setValue(100.0)
-        self._mesh_size.setSuffix(" source units")
+        self._mesh_size.setSuffix(" units")
         form = QtWidgets.QFormLayout()
         form.addRow("STL length unit:", self._unit)
         form.addRow("Maximum mesh size:", self._mesh_size)
@@ -405,7 +405,8 @@ class MainWindow(QtWidgets.QMainWindow):
         self._result_field.addItem("Shear force (N)", "shear_force")
         self._result_field.addItem("Bending moment (N*m)", "bending_moment")
         self._result_field.setEnabled(False)
-        deformation_layout.addRow("Color field:", self._result_field)
+        deformation_layout.addRow(QtWidgets.QLabel("Color field:"))
+        deformation_layout.addRow(self._result_field)
         self._deformation_scale = _TrimmedDoubleSpinBox()
         self._deformation_scale.setRange(1e-6, 1_000_000.0)
         self._deformation_scale.setDecimals(6)
@@ -423,7 +424,7 @@ class MainWindow(QtWidgets.QMainWindow):
         controls_scroll = QtWidgets.QScrollArea()
         controls_scroll.setWidgetResizable(True)
         controls_scroll.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
-        controls_scroll.setMinimumWidth(458)
+        controls_scroll.setMinimumWidth(464)
         controls_scroll.setMaximumWidth(506)
         controls_scroll.setWidget(controls)
 
@@ -799,7 +800,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._edit_pressure_button.setEnabled(has_pressures and not editing)
         self._remove_pressure_button.setEnabled(has_pressures)
         self._add_pressure_button.setText(
-            "Save pressure changes" if editing else add_label
+            "Save pressure" if editing else add_label
         )
         self._add_pressure_button.setEnabled(
             self._selected_pressure_region is not None
@@ -813,7 +814,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._edit_point_force_button.setEnabled(has_point_forces and not editing)
         self._remove_point_force_button.setEnabled(has_point_forces)
         self._add_point_force_button.setText(
-            "Save point force changes" if editing else "Add point force"
+            "Save point force" if editing else "Add point force"
         )
         self._add_point_force_button.setEnabled(
             self._selected_point_node is not None
@@ -1575,7 +1576,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_pressure_controls()
         self._render_surface()
         self._status.setText(
-            "Editing pressure load. Adjust value, unit, or surface, then click Save pressure changes."
+            "Editing pressure load. Adjust value, unit, or surface, then click Save pressure."
         )
 
     @QtCore.Slot()
@@ -1614,7 +1615,7 @@ class MainWindow(QtWidgets.QMainWindow):
         self._update_point_force_controls()
         self._on_point_force_preview_changed()
         self._status.setText(
-            "Editing point force. Adjust components, unit, or node, then click Save point force changes."
+            "Editing point force. Adjust components, unit, or node, then click Save point force."
         )
 
     @QtCore.Slot()

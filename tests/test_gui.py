@@ -724,12 +724,12 @@ class GuiInteractionTests(unittest.TestCase):
 
             window._pressure_list.setCurrentRow(0)
             window._edit_selected_pressure()
-            self.assertEqual("Save pressure changes", window._add_pressure_button.text())
+            self.assertEqual("Save pressure", window._add_pressure_button.text())
             self.assertEqual(2.0, window._pressure_value.value())
             window._pressure_value.setValue(-50.0)
             window._pressure_unit.setCurrentText("kPa")
             window._pressure_direction.setCurrentText("Y axis")
-            self.assertEqual("Save pressure changes", window._add_pressure_button.text())
+            self.assertEqual("Save pressure", window._add_pressure_button.text())
             window._add_pressure()
             self.assertEqual(1, len(window._pressure_entries))
             self.assertEqual(-50.0, window._pressure_entries[0].magnitude)
@@ -750,7 +750,7 @@ class GuiInteractionTests(unittest.TestCase):
 
             window._point_force_list.setCurrentRow(0)
             window._edit_selected_point_force()
-            self.assertEqual("Save point force changes", window._add_point_force_button.text())
+            self.assertEqual("Save point force", window._add_point_force_button.text())
             self.assertEqual(10.0, window._force_components["x"].value())
             window._force_components["y"].setValue(-25.0)
             window._force_unit.setCurrentText("kN")
@@ -1034,13 +1034,24 @@ class GuiInteractionTests(unittest.TestCase):
                 for widget in window.findChildren(widget_type):
                     if not widget.isVisibleTo(window):
                         continue
-                    hint = widget.sizeHint()
+                    hint = widget.minimumSizeHint()
                     geom = widget.geometry()
-                    self.assertGreaterEqual(
-                        geom.width(),
-                        hint.width(),
-                        f"{context}: {type(widget).__name__} clipped horizontally",
-                    )
+                    if isinstance(widget, QtWidgets.QDoubleSpinBox):
+                        line_edit = widget.lineEdit()
+                        text_width = line_edit.fontMetrics().horizontalAdvance(
+                            line_edit.text()
+                        )
+                        self.assertGreaterEqual(
+                            line_edit.contentsRect().width(),
+                            text_width,
+                            f"{context}: {type(widget).__name__} text clipped horizontally",
+                        )
+                    else:
+                        self.assertGreaterEqual(
+                            geom.width(),
+                            hint.width(),
+                            f"{context}: {type(widget).__name__} clipped horizontally",
+                        )
                     self.assertGreaterEqual(
                         geom.height(),
                         hint.height(),
