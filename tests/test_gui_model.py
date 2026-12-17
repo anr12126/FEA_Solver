@@ -81,6 +81,11 @@ class GuiModelTests(unittest.TestCase):
         self.assertEqual(0.25, material.poisson_ratio)
         self.assertIsNone(material.density)
 
+    def test_custom_material_accepts_transient_density(self) -> None:
+        material = custom_material(2.0, "GPa", 0.25, density=2700.0)
+
+        self.assertEqual(2700.0, material.density)
+
     def test_merges_multiple_fixed_supports_with_shared_nodes_and_partial_axes(self) -> None:
         faces = boundary_faces(self.mesh)
         side_seed = next(

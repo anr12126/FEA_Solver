@@ -12,7 +12,9 @@ from fea import (
     LinearElasticMaterial,
     Mesh,
     PointLoad,
+    analyze_transient_mesh,
     convert_mesh_to_meters,
+    get_material,
     run_analysis,
     run_mesh_analysis,
     source_unit_scale,
@@ -214,6 +216,48 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(1000.0, analysis.applied_forces[3, 0])
             self.assertEqual(output_path, save_analysis_output(analysis, output_path))
             self.assertTrue(output_path.is_file())
+
+    def test_transient_mesh_analysis_saves_history_and_static_comparison(self) -> None:
+        material = get_material("steel")
+        conditions = BoundaryConditions(
+            forces=(PointLoad((3,), (1000.0, 0.0, 0.0)),),
+            displacements=(
+                DisplacementConstraint((0, 1, 2), (0.0, 0.0, 0.0)),
+            ),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            output_path = Path(directory) / "transient.npz"
+            analysis = analyze_transient_mesh(
+                self.source_mesh,
+                "mm",
+                material,
+                conditions,
+            )
+
+            self.assertIsNotNone(analysis.transient)
+            self.assertLess(analysis.transient.relative_static_error, 0.02)
+            self.assertEqual((1e-3, 0.0, 0.0), analysis.mesh.nodes[1])
+            self.assertTrue(
+                np.allclose(
+                    analysis.result.displacements,
+                    analysis.transient.static_result.displacements,
+                )
+            )
+            self.assertEqual(output_path, save_analysis_output(analysis, output_path))
+            with np.load(output_path, allow_pickle=False) as archive:
+                self.assertIn("transient_times_s", archive.files)
+                self.assertIn("transient_displacements_m", archive.files)
+                self.assertIn("transient_relative_static_error", archive.files)
+                self.assertEqual(
+                    (len(analysis.transient.times), 4, 3),
+                    archive["transient_displacements_m"].shape,
+                )
+                metadata = json.loads(str(archive["metadata_json"].item()))
+                self.assertEqual("linear_transient_step", metadata["analysis_method"])
+                self.assertEqual(
+                    analysis.transient.relative_static_error,
+                    metadata["transient"]["relative_static_error"],
+                )
 
     def test_nodal_shear_and_bending_moment_matches_cantilever_statics(self) -> None:
         nodes_m = np.array(

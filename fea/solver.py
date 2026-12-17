@@ -29,6 +29,17 @@ class SolverResult:
 
 
 @dataclass(frozen=True)
+class TransientSolverResult:
+    times: np.ndarray
+    displacement_history: np.ndarray
+    static_result: SolverResult
+    relative_static_error: float
+    first_natural_frequency_hz: float
+    time_step_s: float
+    damping_ratio: float
+
+
+@dataclass(frozen=True)
 class PatchTestResult:
     passed: bool
     max_element_strain_error: float
@@ -455,16 +466,11 @@ def verify_linear_patch_test(
     )
 
 
-def solve_mesh(
+def _assemble_mesh_boundary_vectors(
     mesh: "Mesh",
-    material: "LinearElasticMaterial",
     boundary_conditions: "BoundaryConditions",
-) -> SolverResult:
-    """Solve existing project Mesh, material, and boundary-condition objects."""
-
-    nodes = np.asarray(mesh.nodes, dtype=np.float64)
-    tetrahedra = np.asarray(mesh.tetrahedra, dtype=np.int64)
-    n_nodes = nodes.shape[0]
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    n_nodes = len(mesh.nodes)
     forces = np.zeros(3 * n_nodes, dtype=np.float64)
 
     for load in boundary_conditions.forces:
@@ -488,19 +494,260 @@ def solve_mesh(
 
     if len(set(fixed)) != len(fixed):
         raise ValueError("fixed DOFs must be unique")
-    if not fixed:
-        fixed_array = np.empty((0,), dtype=np.int64)
-        prescribed_array = np.empty((0,), dtype=np.float64)
-    else:
-        fixed_array = np.asarray(fixed, dtype=np.int64)
-        prescribed_array = np.asarray(prescribed, dtype=np.float64)
+    return (
+        forces,
+        np.asarray(fixed, dtype=np.int64),
+        np.asarray(prescribed, dtype=np.float64),
+    )
 
+
+def solve_mesh(
+    mesh: "Mesh",
+    material: "LinearElasticMaterial",
+    boundary_conditions: "BoundaryConditions",
+) -> SolverResult:
+    """Solve existing project Mesh, material, and boundary-condition objects."""
+
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tetrahedra = np.asarray(mesh.tetrahedra, dtype=np.int64)
+    forces, fixed, prescribed = _assemble_mesh_boundary_vectors(
+        mesh,
+        boundary_conditions,
+    )
     return solve_linear_elastic(
         nodes,
         tetrahedra,
         material.youngs_modulus,
         material.poisson_ratio,
         forces,
-        fixed_array,
-        prescribed_array,
+        fixed,
+        prescribed,
+    )
+
+
+def solve_linear_transient(
+    nodes: np.ndarray,
+    tetrahedra: np.ndarray,
+    youngs_modulus: float,
+    poisson_ratio: float,
+    density: float,
+    force_vector: np.ndarray,
+    fixed_dofs: np.ndarray,
+    prescribed_displacements: np.ndarray,
+    *,
+    damping_ratio: float = 0.7,
+    steps_per_period: int = 120,
+    settling_exponents: float = 5.0,
+) -> TransientSolverResult:
+    """Solve a damped step-load response with Newmark average-acceleration integration."""
+
+    node_array, element_array = _validate_mesh(nodes, tetrahedra)
+    youngs_modulus, poisson_ratio = _validate_material(
+        youngs_modulus,
+        poisson_ratio,
+    )
+    forces, fixed, prescribed = _validate_boundaries(
+        node_array.shape[0],
+        force_vector,
+        fixed_dofs,
+        prescribed_displacements,
+    )
+    if isinstance(density, (bool, np.bool_)):
+        raise ValueError("density must be finite and positive")
+    try:
+        density = float(density)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("density must be finite and positive") from exc
+    if not np.isfinite(density) or density <= 0:
+        raise ValueError("density must be finite and positive")
+    if isinstance(damping_ratio, (bool, np.bool_)):
+        raise ValueError("damping_ratio must be finite and between 0 and 1")
+    try:
+        damping_ratio = float(damping_ratio)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("damping_ratio must be finite and between 0 and 1") from exc
+    if not np.isfinite(damping_ratio) or damping_ratio <= 0 or damping_ratio >= 1:
+        raise ValueError("damping_ratio must be finite and between 0 and 1")
+    if (
+        isinstance(steps_per_period, (bool, np.bool_))
+        or not isinstance(steps_per_period, (int, np.integer))
+        or steps_per_period < 4
+    ):
+        raise ValueError("steps_per_period must be an integer of at least 4")
+    if isinstance(settling_exponents, (bool, np.bool_)):
+        raise ValueError("settling_exponents must be finite and positive")
+    try:
+        settling_exponents = float(settling_exponents)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("settling_exponents must be finite and positive") from exc
+    if not np.isfinite(settling_exponents) or settling_exponents <= 0:
+        raise ValueError("settling_exponents must be finite and positive")
+
+    stiffness = assemble_sparse_stiffness(
+        node_array,
+        element_array,
+        youngs_modulus,
+        poisson_ratio,
+    )
+    static_result = solve_linear_elastic(
+        node_array,
+        element_array,
+        youngs_modulus,
+        poisson_ratio,
+        forces,
+        fixed,
+        prescribed,
+    )
+
+    nodal_mass = np.zeros(node_array.shape[0], dtype=np.float64)
+    for element in element_array:
+        _, volume = _element_geometry(node_array[element])
+        nodal_mass[element] += density * volume / 4.0
+    mass_diagonal = np.repeat(nodal_mass, 3)
+
+    fixed_mask = np.zeros(stiffness.shape[0], dtype=bool)
+    fixed_mask[fixed] = True
+    free = np.flatnonzero(~fixed_mask)
+    if not free.size:
+        raise ValueError("transient analysis requires at least one free degree of freedom")
+    if np.any(mass_diagonal[free] <= 0):
+        raise ValueError("every free degree of freedom must have positive mass")
+
+    free_stiffness = stiffness[free][:, free].tocsc()
+    free_mass_diagonal = mass_diagonal[free]
+    if free.size == 1:
+        eigenvalue = float(free_stiffness[0, 0]) / free_mass_diagonal[0]
+    else:
+        try:
+            eigenvalue = float(
+                sparse_linalg.eigsh(
+                    free_stiffness,
+                    k=1,
+                    M=sparse.diags(free_mass_diagonal, format="csc"),
+                    sigma=0.0,
+                    which="LM",
+                    return_eigenvectors=False,
+                )[0]
+            )
+        except (RuntimeError, ValueError) as exc:
+            raise SingularStiffnessError(
+                "could not estimate the first natural frequency"
+            ) from exc
+    if not np.isfinite(eigenvalue) or eigenvalue <= 0:
+        raise SingularStiffnessError(
+            "the free-DOF stiffness matrix has no positive natural frequency"
+        )
+
+    omega_1 = float(np.sqrt(eigenvalue))
+    period = 2.0 * np.pi / omega_1
+    target_time_step = period / int(steps_per_period)
+    duration = settling_exponents / (damping_ratio * omega_1)
+    n_steps = max(1, int(np.ceil(duration / target_time_step)))
+    time_step = duration / n_steps
+    times = np.linspace(0.0, duration, n_steps + 1, dtype=np.float64)
+
+    # Mass-proportional damping gives each mode the same exponential decay rate.
+    damping = sparse.diags(
+        mass_diagonal * (2.0 * damping_ratio * omega_1),
+        format="csc",
+    )
+    free_damping = damping[free][:, free].tocsc()
+    fixed_displacements = np.zeros(stiffness.shape[0], dtype=np.float64)
+    fixed_displacements[fixed] = prescribed
+    static_load = forces[free] - stiffness[free][:, fixed] @ prescribed
+
+    beta = 0.25
+    gamma = 0.5
+    inverse_beta_dt_squared = 1.0 / (beta * time_step**2)
+    gamma_over_beta_dt = gamma / (beta * time_step)
+    effective_stiffness = (
+        free_stiffness
+        + free_damping * gamma_over_beta_dt
+        + sparse.diags(free_mass_diagonal * inverse_beta_dt_squared)
+    ).tocsc()
+    try:
+        effective_solver = sparse_linalg.splu(effective_stiffness)
+    except RuntimeError as exc:
+        raise SingularStiffnessError(
+            "the transient effective stiffness matrix is singular"
+        ) from exc
+
+    displacement = np.zeros(free.size, dtype=np.float64)
+    velocity = np.zeros(free.size, dtype=np.float64)
+    acceleration = static_load / free_mass_diagonal
+    displacement_history = np.zeros(
+        (n_steps + 1, node_array.shape[0], 3),
+        dtype=np.float64,
+    )
+    displacement_history[0].reshape(-1)[fixed] = prescribed
+
+    for step in range(1, n_steps + 1):
+        predicted_displacement = (
+            displacement
+            + time_step * velocity
+            + time_step**2 * (0.5 - beta) * acceleration
+        )
+        predicted_velocity = velocity + time_step * (1.0 - gamma) * acceleration
+        effective_force = (
+            static_load
+            + free_mass_diagonal * inverse_beta_dt_squared * predicted_displacement
+            + free_damping
+            @ (gamma_over_beta_dt * predicted_displacement - predicted_velocity)
+        )
+        new_displacement = effective_solver.solve(effective_force)
+        new_acceleration = (
+            new_displacement - predicted_displacement
+        ) * inverse_beta_dt_squared
+        new_velocity = predicted_velocity + time_step * gamma * new_acceleration
+
+        full_displacement = fixed_displacements.copy()
+        full_displacement[free] = new_displacement
+        displacement_history[step] = full_displacement.reshape((-1, 3))
+        displacement = new_displacement
+        velocity = new_velocity
+        acceleration = new_acceleration
+
+    static_free = static_result.displacements.reshape(-1)[free]
+    final_free = displacement_history[-1].reshape(-1)[free]
+    static_norm = float(np.linalg.norm(static_free))
+    relative_static_error = float(
+        np.linalg.norm(final_free - static_free)
+        / max(static_norm, np.finfo(np.float64).tiny)
+    )
+    return TransientSolverResult(
+        times=times,
+        displacement_history=displacement_history,
+        static_result=static_result,
+        relative_static_error=relative_static_error,
+        first_natural_frequency_hz=omega_1 / (2.0 * np.pi),
+        time_step_s=time_step,
+        damping_ratio=damping_ratio,
+    )
+
+
+def solve_mesh_transient(
+    mesh: "Mesh",
+    material: "LinearElasticMaterial",
+    boundary_conditions: "BoundaryConditions",
+) -> TransientSolverResult:
+    """Solve a damped step-load response using project mesh/material inputs."""
+
+    nodes = np.asarray(mesh.nodes, dtype=np.float64)
+    tetrahedra = np.asarray(mesh.tetrahedra, dtype=np.int64)
+    forces, fixed, prescribed = _assemble_mesh_boundary_vectors(
+        mesh,
+        boundary_conditions,
+    )
+    if material.density is None:
+        raise ValueError("transient analysis requires a material density")
+
+    return solve_linear_transient(
+        nodes,
+        tetrahedra,
+        material.youngs_modulus,
+        material.poisson_ratio,
+        material.density,
+        forces,
+        fixed,
+        prescribed,
     )

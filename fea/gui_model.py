@@ -42,6 +42,7 @@ def custom_material(
     youngs_modulus: float,
     modulus_unit: str,
     poisson_ratio: float,
+    density: float | None = None,
 ) -> LinearElasticMaterial:
     """Create an SI-valued custom material from desktop form values."""
 
@@ -49,6 +50,7 @@ def custom_material(
         name="custom",
         youngs_modulus=modulus_to_pascals(youngs_modulus, modulus_unit),
         poisson_ratio=poisson_ratio,
+        density=density,
     )
 
 
